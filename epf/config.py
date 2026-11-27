@@ -27,7 +27,16 @@ DEFAULT_CONFIG = {
         'contrast': 0.9,                # From 0.0 .. 1.0
         'strength': 0.8,                # From 0.0 .. 1.0
         'display_mode': 'fill',         # fit/fill
-        'image_order': 'random',        # random/newest
+        'image_order': 'random',        # random/newest, within each photo source
+        # Photo sources, used when Immich is 3.2 or later (epf/sources.py). Until
+        # any are saved the album above stands in as the one source.
+        'sources': [],
+        'mix': 'weighted',              # weighted: by each source's weight; pool: by its photo count
+        'boost_on_this_day': True,      # "this day in earlier years" counts double when it has photos
+        'exclude_screenshots': False,   # leave out photos without a camera make
+        'include_archived': False,      # also use photos archived in Immich
+        'exclude_people': [],           # person ids never to show, whatever the source
+        'exclude_albums': [],           # album ids never to show, whatever the source
         'dither_mode': 'classic',       # classic/classic_cc, see epf/dither.py
         # Fine-tuning for classic_cc, see epf/dither.py: the share of the colour
         # correction applied, a chroma multiplier, and CIELAB offsets towards

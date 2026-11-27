@@ -1,0 +1,513 @@
+"""
+Photo sources: where the frame's photos come from on Immich 3.2 or later.
+
+A source is one way of finding photos - albums, people, this day in earlier
+years, places, a stretch of dates - kept in config.yaml as a list under
+immich.sources. For each photo the frame needs, one enabled source is drawn,
+by its weight or, when the sources are pooled, by its share of the photos;
+then a photo of that source it has not shown yet (tracking.py keeps one
+history per source). Conditions every source shares - no screenshots, no
+archived photos, people and albums never to show - are added to each source's
+filter, so they hold whichever source a photo comes from.
+
+Each source becomes one Immich search filter (Search API v2, Immich 3.2.0):
+lists of ids match with all/any/none, and alternatives go in 'or' branches.
+An older Immich only understands the album name; immich.select_asset handles
+that, and the settings page offers only the album there.
+"""
+import calendar
+import hashlib
+import json
+import random
+import re
+import threading
+import time
+from datetime import date, datetime, timedelta
+
+from . import config, immich, state, tracking
+
+TYPES = ('album', 'people', 'on_this_day', 'place', 'date_range')
+MATCHES = ('any', 'all')
+# The day itself, three days either side, or the whole month
+WINDOWS = ('day', 'week', 'month')
+YEAR_SPANS = ('all', '10', '5')
+MIXES = ('weighted', 'pool')
+# The settings every source shares, next to immich.sources in config.yaml
+SHARED_KEYS = ('mix', 'boost_on_this_day', 'exclude_screenshots', 'include_archived',
+               'exclude_people', 'exclude_albums')
+
+MAX_SOURCES = 12
+MAX_LIST = 50          # ids or place names in one list
+MAX_NAME = 40          # a source's own name
+MAX_PLACE = 100
+# 'all' years reaches back this far, one or-branch per year
+ALL_YEARS = 40
+WEIGHTS = (1, 2, 3)
+# On a day with photos taken on it in earlier years, that source counts double
+ON_THIS_DAY_BOOST = 2
+# Random photos asked for at once; enough that one not shown yet is usually among them
+SAMPLE_SIZE = 60
+# How long a source's photo count is reused: counting is cheap (~60 ms) but
+# happens for every source on every choice
+COUNT_TTL = 600
+# A source is listed in full only when random samples stop finding unshown
+# photos; this bounds that listing
+LIST_LIMIT = 50000
+
+_IMMICH_ID = re.compile(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
+_SOURCE_ID = re.compile(r'^[A-Za-z0-9_-]{1,24}$')
+_DATE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
+
+# ------------------------------------------------------------------ validation
+
+class Invalid(ValueError):
+    """ A source or shared setting that cannot be stored; the message says which """
+
+def _flag(value, default=False):
+    """ A JSON boolean, or the strings a form would send """
+    if isinstance(value, bool):
+        return value
+    if value in ('true', 'false'):
+        return value == 'true'
+    return default
+
+def _ids(value, what):
+    if value is None:
+        return []
+    if not isinstance(value, list) or len(value) > MAX_LIST:
+        raise Invalid(f"{what}: expected a list of at most {MAX_LIST} ids")
+    ids = []
+    for item in value:
+        if not isinstance(item, str) or not _IMMICH_ID.match(item):
+            raise Invalid(f"{what}: {item!r} is not an Immich id")
+        if item not in ids:
+            ids.append(item)
+    return ids
+
+def _names(value, what):
+    if value is None:
+        return []
+    if not isinstance(value, list) or len(value) > MAX_LIST:
+        raise Invalid(f"{what}: expected a list of at most {MAX_LIST} names")
+    names = []
+    for item in value:
+        if not isinstance(item, str) or not item.strip() or len(item) > MAX_PLACE:
+            raise Invalid(f"{what}: {item!r} is not a place name")
+        if item.strip() not in names:
+            names.append(item.strip())
+    return names
+
+def _day(value, what):
+    if not isinstance(value, str) or not _DATE.match(value):
+        raise Invalid(f"{what}: expected a date as YYYY-MM-DD")
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise Invalid(f"{what}: {value} is not a date")
+
+def clean_source(raw):
+    """ A source as stored: only known fields, each checked. Raises Invalid. """
+    if not isinstance(raw, dict):
+        raise Invalid("source: expected an object")
+    kind = raw.get('type')
+    if kind not in TYPES:
+        raise Invalid(f"source: unknown type {kind!r}")
+    source_id = raw.get('id')
+    if not isinstance(source_id, str) or not _SOURCE_ID.match(source_id):
+        raise Invalid("source: bad id")
+    name = raw.get('name') or ''
+    if not isinstance(name, str):
+        raise Invalid("source: the name must be text")
+    try:
+        weight = int(raw.get('weight', 2))
+    except (TypeError, ValueError):
+        raise Invalid("source: the weight must be a number")
+    source = {'id': source_id, 'type': kind, 'name': name.strip()[:MAX_NAME],
+              'weight': min(max(weight, WEIGHTS[0]), WEIGHTS[-1]),
+              'enabled': _flag(raw.get('enabled'), True)}
+
+    if kind == 'album':
+        source['albums'] = _ids(raw.get('albums'), 'albums')
+        if not source['albums']:
+            raise Invalid("album source: choose at least one album")
+    elif kind == 'people':
+        source['people'] = _ids(raw.get('people'), 'people')
+        if not source['people']:
+            raise Invalid("people source: choose at least one person")
+        source['match'] = raw.get('match') if raw.get('match') in MATCHES else 'any'
+        source['exclude_people'] = [person for person in _ids(raw.get('exclude_people'), 'exclude_people')
+                                    if person not in source['people']]
+    elif kind == 'on_this_day':
+        source['window'] = raw.get('window') if raw.get('window') in WINDOWS else 'day'
+        years = str(raw.get('years', 'all'))
+        source['years'] = years if years in YEAR_SPANS else 'all'
+    elif kind == 'place':
+        source['countries'] = _names(raw.get('countries'), 'countries')
+        source['cities'] = _names(raw.get('cities'), 'cities')
+        if not source['countries'] and not source['cities']:
+            raise Invalid("place source: choose at least one place")
+    elif kind == 'date_range':
+        start = _day(raw.get('start'), 'start')
+        end = _day(raw.get('end'), 'end')
+        if end < start:
+            raise Invalid("date range: the end is before the start")
+        source['start'], source['end'] = start.isoformat(), end.isoformat()
+    return source
+
+def clean_sources(raw):
+    """ The list of sources as stored. Raises Invalid. """
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or len(raw) > MAX_SOURCES:
+        raise Invalid(f"sources: expected a list of at most {MAX_SOURCES}")
+    sources, seen = [], set()
+    for item in raw:
+        source = clean_source(item)
+        if source['id'] in seen:
+            raise Invalid("sources: two sources share an id")
+        seen.add(source['id'])
+        sources.append(source)
+    return sources
+
+def clean_shared(raw, previous=None):
+    """
+    The settings every source shares, from a settings payload. A key the
+    payload leaves out keeps its previous value. Raises Invalid.
+    """
+    previous = previous or {}
+    raw = raw or {}
+
+    def pick(key, default):
+        return raw[key] if key in raw else previous.get(key, default)
+
+    mix = pick('mix', 'weighted')
+    return {
+        'mix': mix if mix in MIXES else 'weighted',
+        'boost_on_this_day': _flag(pick('boost_on_this_day', True), True),
+        'exclude_screenshots': _flag(pick('exclude_screenshots', False)),
+        'include_archived': _flag(pick('include_archived', False)),
+        'exclude_people': _ids(pick('exclude_people', []), 'exclude_people'),
+        'exclude_albums': _ids(pick('exclude_albums', []), 'exclude_albums'),
+    }
+
+# --------------------------------------------------------------------- filters
+
+def _local_midnight(day):
+    """ The start of a day in local time, as Immich's date filters want it: ISO with the offset """
+    return datetime(day.year, day.month, day.day).astimezone().isoformat()
+
+def on_this_day_branches(window, years, today=None):
+    """
+    One or-branch per earlier year, each the same stretch of that year:
+    the day itself, three days either side of it, or the whole month. A 29
+    February falls back to the 28th in years without one.
+    """
+    today = today or date.today()
+    span = ALL_YEARS if years == 'all' else int(years)
+    branches = []
+    for year in range(max(1, today.year - span), today.year):
+        day = date(year, today.month, min(today.day, calendar.monthrange(year, today.month)[1]))
+        if window == 'month':
+            start = date(year, today.month, 1)
+            end = date(year + 1, 1, 1) if today.month == 12 else date(year, today.month + 1, 1)
+        elif window == 'week':
+            start, end = day - timedelta(days=3), day + timedelta(days=4)
+        else:
+            start, end = day, day + timedelta(days=1)
+        branches.append({'takenAt': {'gte': _local_midnight(start), 'lt': _local_midnight(end)}})
+    return branches
+
+def _unique(items):
+    out = []
+    for item in items:
+        if item not in out:
+            out.append(item)
+    return out
+
+def shared_filter(settings):
+    """ The part of every source's filter that the shared settings make """
+    search_filter = {'type': {'eq': 'IMAGE'},
+                     'visibility': ({'in': ['timeline', 'archive']} if settings.get('include_archived')
+                                    else {'eq': 'timeline'})}
+    if settings.get('exclude_screenshots'):
+        # Screenshots and saved images carry no camera make. A guess, so the
+        # settings page says that a few scans may go too.
+        search_filter['make'] = {'ne': None}
+    return search_filter
+
+def source_filter(source, settings):
+    """ The Immich search filter for one source, with the shared settings added """
+    search_filter = shared_filter(settings)
+    exclude_people = list(settings.get('exclude_people') or [])
+    exclude_albums = list(settings.get('exclude_albums') or [])
+    kind = source['type']
+    if kind == 'album':
+        search_filter['albumIds'] = {'any': list(source['albums'])}
+    elif kind == 'people':
+        search_filter['personIds'] = {source.get('match', 'any'): list(source['people'])}
+        exclude_people += source.get('exclude_people') or []
+    elif kind == 'on_this_day':
+        search_filter['or'] = on_this_day_branches(source.get('window', 'day'), source.get('years', 'all'))
+    elif kind == 'place':
+        branches = []
+        if source.get('countries'):
+            branches.append({'country': {'in': list(source['countries'])}})
+        if source.get('cities'):
+            branches.append({'city': {'in': list(source['cities'])}})
+        if len(branches) == 1:
+            search_filter.update(branches[0])
+        else:
+            search_filter['or'] = branches
+    elif kind == 'date_range':
+        start = date.fromisoformat(source['start'])
+        end = date.fromisoformat(source['end']) + timedelta(days=1)
+        search_filter['takenAt'] = {'gte': _local_midnight(start), 'lt': _local_midnight(end)}
+    # An id in both any/all and none matches nothing, which is what the
+    # person asked for: excluded wins
+    if exclude_people:
+        search_filter.setdefault('personIds', {})['none'] = _unique(exclude_people)
+    if exclude_albums:
+        search_filter.setdefault('albumIds', {})['none'] = _unique(exclude_albums)
+    return search_filter
+
+# ---------------------------------------------------------------------- counts
+
+_counts = {}
+_counts_lock = threading.Lock()
+
+def count(source, settings):
+    """ How many photos a source has now; reused for COUNT_TTL """
+    search_filter = source_filter(source, settings)
+    key = json.dumps(search_filter, sort_keys=True)
+    now = time.monotonic()
+    with _counts_lock:
+        hit = _counts.get(key)
+        if hit and now - hit[0] < COUNT_TTL:
+            return hit[1]
+    total = immich.count_assets(search_filter)
+    with _counts_lock:
+        _counts[key] = (now, total)
+        if len(_counts) > 300:
+            for stale in sorted(_counts, key=lambda k: _counts[k][0])[:100]:
+                del _counts[stale]
+    return total
+
+# ------------------------------------------------- album names, and migration
+
+_albums = {'url': None, 'checked': 0.0, 'list': None}
+_albums_lock = threading.Lock()
+ALBUMS_TTL = 300
+
+def albums(refresh=False):
+    """ The albums the key can see, reused for ALBUMS_TTL """
+    url = immich.base_url()
+    now = time.monotonic()
+    with _albums_lock:
+        if (not refresh and _albums['list'] is not None and _albums['url'] == url
+                and now - _albums['checked'] < ALBUMS_TTL):
+            return _albums['list']
+    listed = immich.list_albums()
+    with _albums_lock:
+        _albums.update({'url': url, 'checked': now, 'list': listed})
+    return listed
+
+def _album_id(name):
+    try:
+        return next((album['id'] for album in albums() if album['name'] == name), None)
+    except immich.ImmichError:
+        return None
+
+def effective_sources(settings):
+    """
+    The sources photos are chosen from. Until any are saved, the album of
+    album mode stands in as the one source, so an Immich upgraded past 3.2
+    keeps showing the same photos until the settings page is used.
+    """
+    sources = settings.get('sources') or []
+    if sources:
+        return sources
+    name = settings.get('album')
+    album_id = _album_id(name) if name else None
+    if not album_id:
+        return []
+    return [{'id': 'album', 'type': 'album', 'name': '', 'weight': 2, 'enabled': True,
+             'albums': [album_id], 'migrated': True}]
+
+def history_key(source):
+    """
+    The key of a source's history: its id and what it selects. Editing the
+    conditions starts the history afresh; renaming or reweighting does not.
+    """
+    selects = {key: value for key, value in source.items()
+               if key not in ('name', 'weight', 'enabled', 'migrated')}
+    digest = hashlib.sha1(json.dumps(selects, sort_keys=True).encode()).hexdigest()[:10]
+    return f"{source['id']}:{digest}"
+
+def describe(source):
+    """
+    What the settings page and the log need to name a source: its type, its
+    own name, and a few facts. Never a person's name.
+    """
+    info = {'id': source['id'], 'type': source['type'], 'name': source.get('name') or ''}
+    kind = source['type']
+    if kind == 'album':
+        try:
+            names = {album['id']: album['name'] for album in albums()}
+        except immich.ImmichError:
+            names = {}
+        info['albums'] = [names.get(album_id, '?') for album_id in source.get('albums', [])]
+    elif kind == 'people':
+        info['people'] = len(source.get('people', []))
+        info['match'] = source.get('match', 'any')
+        info['excluded'] = len(source.get('exclude_people', []))
+    elif kind == 'on_this_day':
+        info['window'] = source.get('window', 'day')
+        info['years'] = source.get('years', 'all')
+    elif kind == 'place':
+        info['places'] = list(source.get('countries', [])) + list(source.get('cities', []))
+    elif kind == 'date_range':
+        info['start'], info['end'] = source.get('start'), source.get('end')
+    return info
+
+# -------------------------------------------------------------------- choosing
+
+def _weighted_order(items, weights):
+    """ Every item once, drawn by weight: the order to try sources in """
+    items, weights = list(items), list(weights)
+    order = []
+    while items:
+        index = random.choices(range(len(items)), weights=weights)[0]
+        order.append(items.pop(index))
+        weights.pop(index)
+    return order
+
+def _list_all(search_filter):
+    items, cursor = [], None
+    while True:
+        page, cursor = immich.search_assets(search_filter, size=1000, cursor=cursor)
+        items.extend(page)
+        if not cursor or len(items) >= LIST_LIMIT:
+            return items
+
+def _pick_random(source, search_filter, key):
+    shown = tracking.source_shown(key)
+    recent = tracking.recent()
+    for _ in range(2):
+        batch = immich.random_assets(search_filter, SAMPLE_SIZE)
+        if not batch:
+            return None
+        # Not shown by this source, and preferably not lately by any other
+        pick = next((asset for asset in batch
+                     if asset['id'] not in shown and asset['id'] not in recent), None)
+        if pick:
+            return pick
+    # Little of the source is left unshown: list it and choose from what remains
+    everything = _list_all(search_filter)
+    if not everything:
+        return None
+    remaining = [asset for asset in everything if asset['id'] not in shown]
+    if not remaining:
+        tracking.reset_source(key, reason='source_exhausted', source=describe(source))
+        remaining = everything
+    return random.choice([asset for asset in remaining if asset['id'] not in recent] or remaining)
+
+def _pick_newest(source, search_filter, key):
+    shown = tracking.source_shown(key)
+    cursor, newest = None, None
+    for _ in range(LIST_LIMIT // 250):
+        page, cursor = immich.search_assets(search_filter, size=250, cursor=cursor, newest_first=True)
+        if newest is None and page:
+            newest = page[0]
+            if shown and newest['id'] not in shown:
+                # A photo newer than everything shown: start over from it, as
+                # album mode does
+                tracking.reset_source(key, reason='newer_photo', source=describe(source))
+                return newest
+        for asset in page:
+            if asset['id'] not in shown:
+                return asset
+        if not cursor:
+            break
+    if newest is None:
+        return None
+    tracking.reset_source(key, reason='source_exhausted', source=describe(source))
+    return newest
+
+def choose(settings=None):
+    """
+    The next photo and the source it came from, as (asset, source). Raises
+    immich.ImmichError when no enabled source has a photo to show.
+    """
+    settings = settings or config.immich()
+    enabled = [source for source in effective_sources(settings) if source.get('enabled', True)]
+    if not enabled:
+        raise immich.ImmichError("No photo sources are set up", 404)
+
+    live = [(source, total) for source, total in ((s, count(s, settings)) for s in enabled) if total > 0]
+    if not live:
+        raise immich.ImmichError("None of the photo sources has any photos", 404)
+    if settings.get('mix') == 'pool':
+        weights = [total for _, total in live]
+    else:
+        boost = _flag(settings.get('boost_on_this_day'), True)
+        weights = [source['weight'] * (ON_THIS_DAY_BOOST if boost and source['type'] == 'on_this_day' else 1)
+                   for source, _ in live]
+
+    newest = settings.get('image_order') == 'newest'
+    for source in _weighted_order([source for source, _ in live], weights):
+        search_filter = source_filter(source, settings)
+        key = history_key(source)
+        asset = (_pick_newest if newest else _pick_random)(source, search_filter, key)
+        if asset:
+            return asset, source
+    raise immich.ImmichError("None of the photo sources has any photos", 404)
+
+# ------------------------------------------------------ both modes, for app.py
+
+def configured(settings=None):
+    """ Whether there is anything to choose from: a URL, and an album or a source """
+    settings = settings or config.immich()
+    if not settings.get('url'):
+        return False
+    if immich.sources_mode():
+        return bool(settings.get('sources') or settings.get('album'))
+    return bool(settings.get('album'))
+
+def signature(settings=None):
+    """
+    What the next photo was chosen under. When it changes - another album, a
+    source edited, an Immich upgraded into the other mode - the photo already
+    chosen no longer fits and is chosen again.
+    """
+    settings = settings or config.immich()
+    if not immich.sources_mode():
+        return 'album:' + str(settings.get('album') or '')
+    chosen_under = {'sources': settings.get('sources') or [], 'album': settings.get('album'),
+                    'order': settings.get('image_order')}
+    chosen_under.update({key: settings.get(key) for key in SHARED_KEYS})
+    return 'sources:' + hashlib.sha1(json.dumps(chosen_under, sort_keys=True).encode()).hexdigest()
+
+def choose_next():
+    """
+    Choose the frame's next photo and remember it in state.next_photo:
+    from the photo sources on Immich 3.2 or later, from the album otherwise.
+    Raises immich.ImmichError.
+    """
+    settings = config.immich()
+    under = signature(settings)
+    if immich.sources_mode():
+        asset, source = choose(settings)
+        state.next_photo.update({'asset': asset, 'album': None, 'album_id': None,
+                                 'source': describe(source), 'source_key': history_key(source),
+                                 'signature': under, 'chosen_at': datetime.now(), 'rendered': None})
+        return asset
+    asset = immich.refresh_next_photo()
+    state.next_photo.update({'source': None, 'source_key': None, 'signature': under})
+    return asset
+
+def mark_shown(asset_id, source_key):
+    """ Record a photo handed to the frame, in the history of whatever chose it """
+    if source_key:
+        tracking.mark_source_shown(source_key, asset_id)
+    else:
+        tracking.mark_shown(asset_id)

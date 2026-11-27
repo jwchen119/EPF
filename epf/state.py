@@ -18,6 +18,8 @@ last_photo = {
     'asset_id': None,
     'shown_at': None,    # when the server handed it over
     'taken_at': None,    # the photo's own EXIF date, for display
+    'original_path': None,  # tells a RAW file by its suffix, for the preview
+    'source': None,      # the photo source it came from, as sources.describe() names it
 }
 
 # What it will be handed on its next wake-up, chosen in advance so the settings
@@ -33,7 +35,24 @@ next_photo = {
     # rendered with), 'timing'}. None until prepared, and dropped whenever the
     # choice or the picture settings change.
     'rendered': None,
+    # Photo sources (Immich 3.2 or later): the source it came from, as
+    # sources.describe() names it, and the key of that source's history
+    'source': None,
+    'source_key': None,
+    # What it was chosen under (sources.signature()): when that changes, it is
+    # chosen again
+    'signature': None,
 }
+
+# Thumbnails the settings page may ask for, by asset id, mapped to when they
+# were handed out. The page has no login, so the proxy serves only photos the
+# server itself picked as samples, never whatever id a request names.
+issued_thumbnails = {}
+
+# Decoded originals of the photo on the frame and the next one, kept smaller,
+# so the settings page's preview can redraw them with new settings quickly:
+# {asset_id: PIL image}
+preview_sources = {}
 
 # Colour calibration: whether the next /download serves the calibration card
 # instead of a photo (POST /calibration/card, once), and the last measurement
@@ -52,7 +71,7 @@ notify = {
 def clear_next_photo():
     """ Called once the asset has been handed over: it is no longer "next" """
     next_photo.update({'asset': None, 'album': None, 'album_id': None, 'chosen_at': None,
-                       'rendered': None})
+                       'rendered': None, 'source': None, 'source_key': None, 'signature': None})
 
 def clear_rendered():
     """ The prepared image no longer matches the settings; keep the choice, drop the pixels """

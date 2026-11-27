@@ -133,6 +133,21 @@ def depalette_image(pixels, palette):
     indices[indices > 3] += 1  # Simulate the code from the C
     return indices
 
+def prepare_for_panel(image, rotation=270, display_mode='fill', enhanced=1.0, contrast=1.0):
+    """
+    What the dither starts from: the photo upright by its EXIF orientation,
+    rotated and fitted or cropped to the panel, then with its colour and
+    contrast enhanced. The settings page's preview shows this as the photo.
+    """
+    image = ImageOps.exif_transpose(image)
+    img = load_scaled(image, rotation, display_mode)
+    enhanced_img = ImageEnhance.Color(img).enhance(enhanced)
+    return ImageEnhance.Contrast(enhanced_img).enhance(contrast)
+
+def as_hung(image, rotation):
+    """ A panel-oriented image turned the way the frame hangs, for showing on a screen """
+    return image.rotate(-rotation, expand=True) if rotation % 360 else image
+
 def scale_img_in_memory(image, rotation=270, display_mode='fill', enhanced=1.0,
                         contrast=1.0, strength=1.0, dither_mode='classic',
                         target_width=800, target_height=480, bg_color=(255, 255, 255),
@@ -170,13 +185,7 @@ def scale_img_in_memory(image, rotation=270, display_mode='fill', enhanced=1.0,
     except:
         date_time = None
 
-    # Read correct photo orientation from EXIF
-    image = ImageOps.exif_transpose(image)
-
-    img = load_scaled(image, rotation, display_mode)
-    # Enhance color and contrast
-    enhanced_img = ImageEnhance.Color(img).enhance(enhanced)
-    enhanced_img = ImageEnhance.Contrast(enhanced_img).enhance(contrast)
+    enhanced_img = prepare_for_panel(image, rotation, display_mode, enhanced, contrast)
 
     # Palette definition (matching previous quantization logic)
     palette = [
