@@ -2,7 +2,7 @@
 
 [English](README.md) | [繁體中文](README.zh-TW.md)
 
-A battery-powered photo frame built around a Waveshare 7.3" Spectra 6 (E6) colour e-paper panel and an ESP32-C6. Photos are managed in an [Immich](https://immich.app) album; a small Flask server (normally run in Docker on a NAS) picks the next photo, crops, enhances and dithers it to the panel's six colours, and hands the ESP32 a stream of bytes it can push straight into the display. The ESP32 does no image processing, so it is awake for well under a minute per photo and spends the rest of its time in deep sleep.
+A battery-powered photo frame built around a Waveshare 7.3" Spectra 6 (E6) colour e-paper panel and an ESP32-C6. Photos come from [Immich](https://immich.app): albums, people, this day in earlier years, places or a date range, alone or combined. A small Flask server (normally run in Docker on a NAS) picks the next photo, crops, enhances and dithers it to the panel's six colours, and hands the ESP32 a stream of bytes it can push straight into the display. The ESP32 does no image processing, so it is awake for well under a minute per photo and spends the rest of its time in deep sleep.
 
 Two parts live in this repository and talk over HTTP:
 
@@ -16,19 +16,19 @@ Two parts live in this repository and talk over HTTP:
 
 1. The ESP32 wakes up (timer, or a press on the button) and connects to WiFi.
 2. It calls `GET /download` on the server, sending its battery voltage in a request header.
-3. The server picks a photo from the configured Immich album, scales and rotates it to 800x480, applies saturation and contrast, dithers it to the six panel colours and packs two 4-bit pixels per byte.
+3. The server picks a photo from the configured photo sources (on an Immich older than 3.2, from the configured album), scales and rotates it to 800x480, applies saturation and contrast, dithers it to the six panel colours and packs two 4-bit pixels per byte.
 4. The firmware streams the response directly into the panel over SPI, without holding the full image in RAM.
 5. If an ST25DV NFC tag is fitted, the firmware writes the photo's Immich link (from the `X-Photo-Url` response header) to the tag, so tapping the frame with a phone opens the original photo.
 6. It calls `GET /sleep` to learn when to wake up next, which respects the configured quiet hours, switches WiFi off and refreshes the display, waiting for the panel in light sleep, then goes back to deep sleep.
 
 ## Features
 
-- **Immich as the photo source.** Drop photos into an album and they appear on the frame; nothing has to be copied or converted by hand. HEIC and RAW originals are handled on the server.
+- **Immich as the photo source.** Nothing has to be copied or converted by hand, and HEIC and RAW originals are handled on the server. On Immich 3.2 or later the frame picks from *photo sources*: albums, people (any of them, or all together in one photo), this day in earlier years, places, or a date range. Several sources can take turns by weight or be pooled, and some things are left out of every source: chosen people, chosen albums, archived photos unless asked for, and optionally screenshots. Each source keeps its own record of what it has shown. On an older Immich the frame picks from one album by name, as before; the mode follows the Immich version by itself, and sources set up earlier come back after an upgrade.
 - **Server-side processing.** Scaling, rotation, fit or fill, saturation, contrast and Floyd-Steinberg dithering all run on the server, the dithering compiled with Numba. Besides the classic dithering there is a colour-corrected variant that keeps skin from turning yellow on this panel.
 - **Low power.** The ESP32 only wakes to fetch and show a photo, and the server chooses and renders the following photo right after handing one over, so a timer wake-up has the radio on for about 5 seconds: 1.9 to connect, 0.4 for the server and the NFC tag, 2.4 to stream the image. The panel then refreshes for about 30 seconds with WiFi off while the ESP32 waits in light sleep, woken by the panel when it is done; on the developer's frame, at 18 wake-ups a day, that about halved the daily battery drain as read from the battery voltage. The panel is put to sleep before hibernating; the original author measured around 16 uA in deep sleep.
-- **Settings page.** Immich URL and album, rotation, fit or fill, random or newest-first ordering, enhancement sliders, quiet hours and wake-up interval, all saved from the browser. Shows the current and the next photo, with a button to swap the next one. Available in English, Traditional Chinese, Simplified Chinese and Japanese.
+- **Settings page.** Six sections: an overview of the frame, the photo sources, the picture (rotation, fit or fill, dithering and enhancement, with a live preview of the current and the next photo as the frame will show them, side by side with the saved settings if wanted), power and notifications, the Immich connection and the API key's permissions, and the system log. Changes are saved together from a bar that appears once something has changed. Names of people are never shown, only their faces. Available in English, Traditional Chinese, Simplified Chinese and Japanese.
 - **Panel calibration.** The frame can show a colour card; photograph it with a phone, mark its corners on the settings page, and the panel's actual colours are measured and used by the colour-corrected dithering.
-- **Status and history.** The page shows whether Immich is reachable, whether the album still exists, when the frame last checked in and its battery level, plus a system log of check-ins, settings changes and errors.
+- **Status and history.** The page shows whether Immich is reachable and which version it runs, whether the album still exists, when the frame last checked in and its battery level, plus a system log of check-ins, settings changes and errors.
 - **Low-battery notifications** over Telegram or LINE Messaging API, linked from the settings page. A service only counts as linked once a test message has actually been delivered.
 - **Captive portal.** Hold the button at boot and the ESP32 opens a WiFi access point with a setup page for up to five saved networks and the server URL. Adapted from the [TRMNL firmware](https://github.com/usetrmnl/firmware/tree/main/lib/wificaptive).
 - **HTTPS.** The firmware can talk to a server behind HTTPS (certificate validation is skipped).
@@ -82,12 +82,27 @@ Everything else is configured from the settings page; there is no config file to
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `IMMICH_API_KEY` | required | Immich web UI, Account Settings, API Keys. Read once at start-up. |
+| `IMMICH_API_KEY` | required | Immich web UI, Account Settings, API Keys; see below for the permissions it needs. Read once at start-up. |
 | `EPF_PORT` | `15001` with Compose, otherwise `auto` | Port the server listens on: the settings page, and the port in the frame's server URL. `auto` takes 5000, or the first free port from 15001 when 5000 is taken, as by the DSM web interface on a Synology with host networking; the log names the port. |
 | `EPF_DISCOVERY` | `on` | `off` stops the server announcing itself on the LAN. |
 | `EPF_ADVERTISE_ADDRESS` | the address of the default route | Address to announce instead, on a host with several networks. |
 | `TZ` | `Asia/Taipei` with Compose, otherwise `Etc/UTC` | Local timezone. Left at UTC, the quiet hours shift by the UTC offset. |
-| `IMMICH_PHOTO_DEST` | `/photos` | Where `tracking.txt` and `events.jsonl` are kept. No photos are written to disk. |
+| `IMMICH_PHOTO_DEST` | `/photos` | Where `tracking.txt`, `history.json` and `events.jsonl` are kept. No photos are written to disk. |
+
+### The Immich API key
+
+A key with read permissions only is enough, and safer than one with full access (`all`), which could delete photos or create public share links. When creating the key in Immich, tick:
+
+| Permission | Used for |
+| --- | --- |
+| `album.read` | listing the albums |
+| `asset.read` | searching for photos |
+| `asset.view` | the thumbnails on the settings page |
+| `asset.download` | downloading the original to process |
+| `asset.statistics` | counting the photos of each source (Immich 3.2 or later) |
+| `person.read` | people sources and their faces (Immich 3.2 or later) |
+
+The first four are all an Immich older than 3.2 needs. The settings page lists what the key in use may do and names anything missing; without `person.read`, people sources pause and the others carry on. Photos in Immich's locked folder are never shown: an API key cannot read them.
 
 ### Run without Compose
 
@@ -113,7 +128,8 @@ The prebuilt image is on [Docker Hub](https://hub.docker.com/r/jwchen119/epf). T
 | `/config/config.yaml` | Settings saved from the web page. Created with defaults on first start and watched for external edits. |
 | `/config/calibration.json` | The panel colours measured from photos of the calibration card, once applied. |
 | `/config/credentials.json` | Telegram and LINE tokens, written only after a successful test message. |
-| `/photos/tracking.txt` | Which photos of the current album have already been shown. |
+| `/photos/tracking.txt` | Which photos of the album have already been shown (Immich older than 3.2). |
+| `/photos/history.json` | Which photos each photo source has already shown, and the most recent ones overall. |
 | `/photos/events.jsonl` | The system log shown on the settings page. |
 
 ### HTTP endpoints
@@ -125,13 +141,13 @@ The two the firmware uses:
 | `GET /download` | frame | The next photo as a hex byte stream, prepared in advance so the frame is not kept awake while the album is listed and the image processed. Request header `batteryCap` carries the battery voltage in millivolts; response header `X-Photo-Url` carries the photo's Immich link for the NFC tag. |
 | `GET /sleep` | frame | `{current_time, next_wakeup, sleep_duration}`; `sleep_duration` is in milliseconds and already accounts for the quiet hours. |
 
-The rest serve the settings page: `/setting` (GET renders, POST saves), `/status`, `/log`, `/log/clear`, `/next` (GET shows, POST re-chooses), `/preview/original`, `/preview/next`, `/calibration` (GET status, POST `/calibration/card`, `/measure`, `/apply`, `/reset`), and `/notify/bind`, `/notify/unbind`, `/notify/channels`, `/notify/test`. The settings page has no authentication, so keep the port on your LAN or behind a reverse proxy that adds some.
+The rest serve the settings page: `/setting` (GET renders, POST saves), `/status`, `/log`, `/log/clear`, `/next` (GET shows, POST re-chooses), `/preview/original`, `/preview/next`, `/preview/render`, `/immich/info`, `/immich/albums`, `/immich/people`, `/immich/people/<id>/thumbnail`, `/immich/places`, `/sources/preview`, `/sources/counts`, `/sources/thumbnail/<id>`, `/calibration` (GET status, POST `/calibration/card`, `/measure`, `/apply`, `/reset`), and `/notify/bind`, `/notify/unbind`, `/notify/channels`, `/notify/test`. The settings page has no authentication, so keep the port on your LAN or behind a reverse proxy that adds some.
 
 ### Notes for developers
 
 - The dithering is in `epf/dither.py`, compiled by Numba the first time it runs (about a second) and cached in `epf/__pycache__`. It replaced a prebuilt Cython module that only loaded on Linux with Python 3.9; the classic method's output is byte-identical to it.
 - The server-side module layout, the image pipeline and the exact HTTP contract are documented in `CLAUDE.md`.
-- `tests/test_render.py` checks that the image sent to the frame has not changed, and which file formats are decoded. It runs inside the image: `docker run --rm -v "$PWD/tests:/app/tests" jwchen119/epf python -m unittest discover -s tests -v`.
+- `tests/test_render.py` checks that the image sent to the frame has not changed, and which file formats are decoded; `tests/test_sources.py` checks the photo sources against a fake Immich that evaluates search filters itself. Both run inside the image: `docker run --rm -v "$PWD/tests:/app/tests" jwchen119/epf python -m unittest discover -s tests -v`.
 - Three palettes must agree: the pure-RGB palette in `epf/dither.py`, the measured panel colours in `epf/imaging.py`, and the `EPD_7IN3E_*` colour codes in `Arduino/epd7in3e.h`.
 
 ## Firmware
@@ -184,7 +200,7 @@ To change the settings later, hold the button during a reboot the same way. Save
 - A server error (HTTP 500) is retried up to five times, ten seconds apart within the same wake-up. If the photo arrives but no schedule does, the frame sleeps for an hour.
 - When the saved server cannot be reached at all, for instance because it got a new address after a router restart, the frame looks for a server on the network (about three seconds) and switches to it once it has delivered a photo.
 - When a wake-up ends without a new photo (no Wi-Fi, server unreachable, download rejected), the frame keeps the current photo and quietly tries again after 15, 30 and then 60 minutes. If the fourth attempt also fails it draws an error screen explaining what went wrong, with the server address, network, battery level and when it will try next, and from then on checks every 6 hours to spare the battery. A button press always retries at once, restarts the schedule from 15 minutes, and shows the error screen if that attempt fails too. The first successful photo clears the count.
-- Right after first setup the server answers with an error until an album is configured on the settings page. Once it is, either wait for the next retry or press the button to fetch the first photo immediately.
+- Right after first setup the server answers with an error until an album, or on Immich 3.2 or later a photo source, is configured on the settings page. Once it is, either wait for the next retry or press the button to fetch the first photo immediately.
 - When the battery is empty the panel shows a charging reminder instead of going blank.
 - If the panel does not respond within 60 seconds the firmware gives up on the refresh instead of hanging.
 - With an NFC tag fitted, the tag reads "Updating..." while a new photo is being fetched and then carries the link to the photo on display. The tag is powered off during deep sleep.

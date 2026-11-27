@@ -71,6 +71,8 @@ def inject_current_photo():
         # web UI on the LAN instead of needing an internet round trip
         'link': immich.photo_link(state.last_photo['asset_id']),
         'shown_at': shown_at.strftime('%Y-%m-%d %H:%M') if shown_at else '',
+        # The photo source it came from, named as sources.describe() does
+        'source': state.last_photo.get('source'),
     }}
 
 def _no_store(response):
@@ -325,6 +327,11 @@ def status():
             'minutes_ago': minutes_ago,
             'last_seen': last_seen.strftime('%Y-%m-%d %H:%M'),
         }
+
+    # When it will look again, as /sleep would answer it now
+    upcoming = next_wakeup_time(datetime.now())
+    frame['next_wakeup'] = upcoming.strftime('%H:%M')
+    frame['next_wakeup_tomorrow'] = upcoming.date() > datetime.now().date()
 
     voltage = _fresh_battery()
     return _no_store(jsonify({
@@ -1169,6 +1176,23 @@ def get_sleep_duration():
     TZ has to be set or the quiet hours land at the wrong time of day.
     """
     now = datetime.now()
+    next_wakeup = next_wakeup_time(now)
+    sleep_ms = int((next_wakeup - now).total_seconds() * 1000)
+
+    # Deliberately not logged: /sleep runs on every wake-up and its answer is
+    # implied by the check-in, so it only crowded out the entries that matter.
+    return jsonify({
+        "current_time": now.strftime("%Y-%m-%d %H:%M:%S"),
+        "next_wakeup": next_wakeup.strftime("%Y-%m-%d %H:%M:%S"),
+        "sleep_duration": sleep_ms,
+    })
+
+def next_wakeup_time(now):
+    """
+    When the frame wakes next if it asks now: the next whole wake-up interval
+    from midnight, or the end of the sleep window when that falls inside it,
+    and never under ten minutes away. Also shown on the settings page.
+    """
     settings_now = config.immich()
     interval = int(settings_now['wakeup_interval'])
 
@@ -1209,15 +1233,7 @@ def get_sleep_duration():
         next_wakeup = next_interval(now, intervals=2)
         if sleep_start <= next_wakeup < sleep_end:
             next_wakeup = sleep_end
-        sleep_ms = int((next_wakeup - now).total_seconds() * 1000)
-
-    # Deliberately not logged: /sleep runs on every wake-up and its answer is
-    # implied by the check-in, so it only crowded out the entries that matter.
-    return jsonify({
-        "current_time": now.strftime("%Y-%m-%d %H:%M:%S"),
-        "next_wakeup": next_wakeup.strftime("%Y-%m-%d %H:%M:%S"),
-        "sleep_duration": sleep_ms,
-    })
+    return next_wakeup
 
 # -------------------------------------------------------------------- start-up
 

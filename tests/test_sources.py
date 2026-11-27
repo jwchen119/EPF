@@ -32,8 +32,17 @@ os.environ['IMMICH_API_KEY'] = 'test-key'
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 from PIL import Image  # noqa: E402
 
+# test_render, when it runs first, has imported epf.config already and with it
+# fixed the photo directory to /photos. tracking and eventlog take their paths
+# (and create tracking.txt) when app imports them, so set it here, before that
+from epf import config  # noqa: E402
+
+config.photodir = _TMP
+
 import app  # noqa: E402
-from epf import config, immich, sources, state, tracking  # noqa: E402
+from epf import eventlog, immich, sources, state, tracking  # noqa: E402
+
+assert os.path.dirname(tracking.tracking_file) == os.path.dirname(eventlog.log_file) == _TMP
 
 
 def _id(number):
