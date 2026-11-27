@@ -164,9 +164,10 @@ def fetch_original(asset_id):
             raise ImmichError(f"Download from Immich failed: {error}", 502)
     return b''.join(chunks)
 
-def fetch_thumbnail(asset_id):
+def fetch_thumbnail(asset_id, size='preview'):
     """
-    (bytes, content type) for a browser-friendly rendering of the asset.
+    (bytes, content type) for a browser-friendly rendering of the asset, in
+    one of Immich's sizes: 'preview' (large) or 'thumbnail' (small).
 
     A thumbnail rather than the original because originals may be HEIC or RAW,
     which browsers cannot display, and it has to come through the server at all
@@ -174,7 +175,7 @@ def fetch_thumbnail(asset_id):
     """
     try:
         response = requests.get(f"{base_url()}/api/assets/{asset_id}/thumbnail",
-                                headers=headers, params={'size': 'preview'}, timeout=15)
+                                headers=headers, params={'size': size}, timeout=15)
     except requests.RequestException as error:
         raise ImmichError(f"Could not reach Immich: {error}", 502)
 

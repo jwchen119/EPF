@@ -437,9 +437,9 @@ def clear_log():
     eventlog.record('log_cleared', ip=eventlog.client_ip())
     return _no_store(jsonify({'cleared': True}))
 
-def _serve_thumbnail(asset_id):
+def _serve_thumbnail(asset_id, size='preview'):
     try:
-        content, content_type = immich.fetch_thumbnail(asset_id)
+        content, content_type = immich.fetch_thumbnail(asset_id, size)
     except immich.ImmichError as error:
         return _no_store(jsonify({"error": error.message})), error.status
     return _no_store(send_file(io.BytesIO(content), mimetype=content_type))
@@ -701,7 +701,8 @@ def source_thumbnail(asset_id):
     issued = state.issued_thumbnails.get(asset_id)
     if not issued or time.time() - issued > ISSUED_TTL:
         return _no_store(jsonify({'error': 'not a sample'})), 404
-    return _serve_thumbnail(asset_id)
+    # Six of them per look in the editor: Immich's small size, not the preview
+    return _serve_thumbnail(asset_id, 'thumbnail')
 
 # ----------------------------------------------------- the settings preview
 
