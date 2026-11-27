@@ -350,6 +350,21 @@ class AgainstFakeImmich(unittest.TestCase):
         info = self.client.get('/immich/info?refresh=1').get_json()
         self.assertEqual((info['mode'], info['version']), ('album', '3.1.4'))
 
+    def test_unreachable_immich_is_asked_once(self):
+        # One /download asks for the capabilities several times; an Immich
+        # that took no connection must not cost a timeout each time
+        asked = []
+        original = immich._public_json
+        immich._public_json = lambda path: asked.append(path) or (False, None)
+        try:
+            config.current['immich']['url'] = 'http://127.0.0.1:9'
+            self.assertFalse(immich.capabilities(refresh=True)['reachable'])
+            self.assertFalse(immich.sources_mode())
+            self.assertFalse(immich.capabilities()['reachable'])
+            self.assertEqual(asked, ['/api/server/version'])
+        finally:
+            immich._public_json = original
+
     def test_no_repeat_until_a_source_is_exhausted(self):
         album = _source('album', 'a', albums=[FAMILY])
         self.use(album)

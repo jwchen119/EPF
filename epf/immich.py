@@ -285,22 +285,32 @@ SOURCES_MIN_VERSION = (3, 2)
 # How long a capability check stands: an upgraded Immich is picked up within
 # this, without a restart
 CAPABILITIES_TTL = 600
-_capabilities = {'url': None, 'checked': 0.0, 'value': None}
+# How long an Immich that did not answer is left alone. One /download asks
+# for the capabilities several times; without this each asked Immich again
+# and waited out the timeout, 41 s in all, nearly the frame's 50 s.
+UNREACHABLE_RETRY = 60
+_capabilities = {'url': None, 'checked': 0.0, 'value': None, 'failed': None}
 _capabilities_lock = threading.Lock()
+_NOT_REACHED = {'reachable': False, 'version': None, 'sources': False,
+                'faces': False, 'smart': False, 'permissions': None}
 
 def _public_json(path):
-    """ GET one of the endpoints Immich answers without a key; None if it did not """
+    """
+    GET one of the endpoints Immich answers without a key: (reached, payload),
+    reached False when no connection was made at all, payload None unless it
+    answered 200 with JSON.
+    """
     try:
         response = requests.get(f"{base_url().rstrip('/')}{path}",
                                 headers={'Accept': 'application/json'}, timeout=6)
     except requests.RequestException:
-        return None
+        return False, None
     if response.status_code != 200:
-        return None
+        return True, None
     try:
-        return response.json()
+        return True, response.json()
     except ValueError:
-        return None
+        return True, None
 
 def _parse_version(payload):
     """ [major, minor, patch] from /api/server/version, or None when it reads oddly """
@@ -363,17 +373,24 @@ def capabilities(refresh=False):
     url = base_url()
     now = time.monotonic()
     with _capabilities_lock:
-        cached = _capabilities['value'] if _capabilities['url'] == url else None
-        if cached and not refresh and now - _capabilities['checked'] < CAPABILITIES_TTL:
-            return cached
+        same = _capabilities['url'] == url
+        cached = _capabilities['value'] if same else None
+        failed = _capabilities['failed'] if same else None
+        if not refresh:
+            if cached and now - _capabilities['checked'] < CAPABILITIES_TTL:
+                return cached
+            if failed is not None and now - failed < UNREACHABLE_RETRY:
+                return dict(cached or _NOT_REACHED, reachable=False)
 
-    version_payload = _public_json('/api/server/version')
-    features = _public_json('/api/server/features')
+    reached, version_payload = _public_json('/api/server/version')
+    # A server that took no connection is not asked a second time
+    features = _public_json('/api/server/features')[1] if reached else None
     if version_payload is None and features is None:
-        if cached:
-            return dict(cached, reachable=False)
-        return {'reachable': False, 'version': None, 'sources': False,
-                'faces': False, 'smart': False, 'permissions': None}
+        with _capabilities_lock:
+            if not same:
+                _capabilities.update({'url': url, 'checked': 0.0, 'value': None})
+            _capabilities['failed'] = now
+        return dict(cached or _NOT_REACHED, reachable=False)
 
     version = _parse_version(version_payload)
     if version is not None:
@@ -390,7 +407,7 @@ def capabilities(refresh=False):
         'permissions': _key_permissions(),
     }
     with _capabilities_lock:
-        _capabilities.update({'url': url, 'checked': now, 'value': value})
+        _capabilities.update({'url': url, 'checked': now, 'value': value, 'failed': None})
     return value
 
 def sources_mode():
