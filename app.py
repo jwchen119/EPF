@@ -271,10 +271,10 @@ def _check_settings(submitted):
 
 def _store_settings(submitted):
     """ Write, adopt and log checked settings. Raises when config.yaml cannot be written. """
-    config.write_file(submitted)
-
     # Record only the fields that actually moved, so the log stays useful; a
-    # list (the sources, the people or albums left out) is recorded by length
+    # list (the sources, the people or albums left out) is recorded by length.
+    # Compared before the file is written: the watcher reloads it on a thread
+    # and may have adopted the new values already, leaving nothing to record.
     changes = {}
     for section, values in submitted.items():
         for key, value in values.items():
@@ -285,6 +285,7 @@ def _store_settings(submitted):
                 else:
                     changes[key] = [old, value]
 
+    config.write_file(submitted)
     config.apply(submitted)
     eventlog.record('settings_saved', ip=eventlog.client_ip(), changes=changes or None)
 

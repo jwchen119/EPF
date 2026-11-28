@@ -491,9 +491,21 @@ class AgainstFakeImmich(unittest.TestCase):
         state.last_photo.update({'asset_id': LIBRARY[0]['id'],
                                  'shown_at': datetime.now().astimezone() - timedelta(minutes=5)})
 
+        # The watcher may adopt the written file before the save is logged
+        written = config.write_file
+
+        def write_and_reload(new_config, path=None):
+            written(new_config, path)
+            config.apply(json.loads(json.dumps(new_config)))
+        config.write_file = write_and_reload
+        self.addCleanup(setattr, config, 'write_file', written)
+
         response = self.client.post('/setting', json=dict(flat, timezone=zone))
         self.assertEqual(response.status_code, 200, response.get_data())
         self.assertEqual(self.saved[-1]['immich']['timezone'], zone)
+        with open(os.path.join(_TMP, 'events.jsonl'), encoding='utf-8') as handle:
+            logged = [json.loads(line) for line in handle if '"settings_saved"' in line][-1]
+        self.assertEqual(logged['changes']['timezone'], ['', zone])
         self.assertEqual(os.environ['TZ'], zone)
         # /sleep, the wake-ups and "this day" all count in local time, which is now the zone's
         before = datetime.now(ZoneInfo(zone)).strftime('%Y-%m-%d %H:%M')
