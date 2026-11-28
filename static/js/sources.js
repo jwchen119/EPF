@@ -11,7 +11,7 @@
  * settingsChanged() it uses.
  */
 
-const SOURCE_TYPES = ['album', 'people', 'on_this_day', 'place', 'date_range'];
+const SOURCE_TYPES = ['album', 'people', 'on_this_day', 'place', 'date_range', 'memories'];
 const MAX_SOURCES = 12;
 const IMMICH_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const SOURCE_ICONS = {
@@ -20,6 +20,7 @@ const SOURCE_ICONS = {
     on_this_day: '<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M12 13v3l2 1.2"/>',
     place: '<path d="M12 21s-6.5-5.6-6.5-10.5a6.5 6.5 0 0 1 13 0C18.5 15.4 12 21 12 21z"/><circle cx="12" cy="10.5" r="2.3"/>',
     date_range: '<path d="M4 12h16"/><path d="M7 9l-3 3 3 3M17 9l3 3-3 3"/><path d="M4 5v3M20 5v3M4 16v3M20 16v3"/>',
+    memories: '<rect x="3.5" y="7" width="13" height="13" rx="2"/><path d="M7.5 4h10.5a2.5 2.5 0 0 1 2.5 2.5V17"/><path d="M10 17s-3.2-1.9-3.2-4a1.7 1.7 0 0 1 3.2-.8 1.7 1.7 0 0 1 3.2.8c0 2.1-3.2 4-3.2 4z"/>',
 };
 
 function cloneValue(value) {
@@ -269,6 +270,8 @@ function sourceLabel(source) {
             });
         case 'date_range':
             return tf('src.range', { start: source.start, end: source.end });
+        case 'memories':
+            return t('src.memories');
         default:
             return source.type;
     }
@@ -289,6 +292,8 @@ function sourceDetail(source) {
             return tf('src.placeSub', { n: (source.countries || []).length + (source.cities || []).length });
         case 'date_range':
             return t('src.rangeSub');
+        case 'memories':
+            return t('src.memoriesSub');
         default:
             return '';
     }
@@ -373,11 +378,14 @@ function renderSources() {
         if (source.type === 'album' && (source.albums || []).some(id => excludedAlbums.indexOf(id) !== -1)) {
             tags.push(['bad', t('src.albumExcluded')]);
         }
+        if (source.type === 'memories' && permissionMissing('memory.read')) {
+            tags.push(['bad', t('src.needMemoryRead')]);
+        }
         let shareText = '';
         if (!source.enabled) {
             shareText = t('src.disabled');
         } else if (count === 0) {
-            shareText = t('src.noPhotos');
+            shareText = t(source.type === 'memories' ? 'src.noMemoriesToday' : 'src.noPhotos');
         } else if (share !== undefined) {
             shareText = tf('src.share', { pct: Math.round(share * 100) });
         }
@@ -489,9 +497,13 @@ function renderExclusions() {
     conflict.textContent = both.length ? tf('hint.excludedConflict', { names: both.map(albumName).join(t('list.sep')) }) : '';
 }
 
-function peopleUnavailable() {
+function permissionMissing(name) {
     const missing = sourcesInfo && sourcesInfo.permissions && sourcesInfo.permissions.missing;
-    return !!(missing && missing.indexOf('person.read') !== -1);
+    return !!(missing && missing.indexOf(name) !== -1);
+}
+
+function peopleUnavailable() {
+    return permissionMissing('person.read');
 }
 
 function onListClick(event) {
@@ -564,7 +576,8 @@ function openSourcePicker() {
     document.getElementById('sourceBack').hidden = true;
     const body = document.getElementById('sourceBody');
     body.innerHTML = '<div class="type-grid">' + SOURCE_TYPES.map((type, index) => {
-        const blocked = type === 'people' && peopleUnavailable() ? t('src.needPersonRead') : '';
+        const blocked = type === 'people' && peopleUnavailable() ? t('src.needPersonRead')
+            : type === 'memories' && permissionMissing('memory.read') ? t('src.needMemoryRead') : '';
         return '<button type="button" class="type-card" data-type="' + type + '"' + (blocked ? ' disabled' : '') + '>'
             + '<span class="src-icon c' + (index + 1) + '" style="background-color:var(--sc)">' + sourceIcon(type) + '</span>'
             + '<span><b>' + escapeHtml(t('type.' + type)) + '</b><small>'
@@ -593,6 +606,7 @@ function sourceDefaults(type) {
         on_this_day: { window: 'day', years: 'all' },
         place: { countries: [], cities: [] },
         date_range: { start: year + '-01-01', end: year + '-12-31' },
+        memories: {},
     }[type];
 }
 
@@ -731,6 +745,8 @@ function renderEditor() {
             + escapeHtml(t('src.from')) + '"><span class="hint">' + escapeHtml(t('time.to')) + '</span>'
             + '<input type="date" id="edEnd" value="' + escapeHtml(draft.end) + '" aria-label="' + escapeHtml(t('src.until')) + '"></div></div>'
             + chipsHtml([year, year - 1, year - 2].map(value => ({ value: String(value), label: String(value) })), [], 'data-year');
+    } else if (draft.type === 'memories') {
+        html = '<p class="hint">' + escapeHtml(t('src.memoriesHint')) + '</p>';
     }
 
     if (!excluding) {

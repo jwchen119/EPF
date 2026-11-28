@@ -2,7 +2,7 @@
 
 [English](README.md) | [繁體中文](README.zh-TW.md)
 
-A battery-powered photo frame built around a Waveshare 7.3" Spectra 6 (E6) colour e-paper panel and an ESP32-C6. Photos come from [Immich](https://immich.app): albums, people, this day in earlier years, places or a date range, alone or combined. A small Flask server (normally run in Docker on a NAS) picks the next photo, crops, enhances and dithers it to the panel's six colours, and hands the ESP32 a stream of bytes it can push straight into the display. The ESP32 does no image processing, so it is awake for well under a minute per photo and spends the rest of its time in deep sleep.
+A battery-powered photo frame built around a Waveshare 7.3" Spectra 6 (E6) colour e-paper panel and an ESP32-C6. Photos come from [Immich](https://immich.app): albums, people, this day in earlier years, places, a date range or Immich's own memories, alone or combined. A small Flask server (normally run in Docker on a NAS) picks the next photo, crops, enhances and dithers it to the panel's six colours, and hands the ESP32 a stream of bytes it can push straight into the display. The ESP32 does no image processing, so it is awake for well under a minute per photo and spends the rest of its time in deep sleep.
 
 Two parts live in this repository and talk over HTTP:
 
@@ -23,7 +23,7 @@ Two parts live in this repository and talk over HTTP:
 
 ## Features
 
-- **Immich as the photo source.** Nothing has to be copied or converted by hand, and HEIC and RAW originals are handled on the server. On Immich 3.2 or later the frame picks from *photo sources*: albums, people (any of them, or all together in one photo), this day in earlier years, places, or a date range. Several sources can take turns by weight or be pooled, and some things are left out of every source: chosen people, chosen albums, archived photos unless asked for, and optionally screenshots. Each source keeps its own record of what it has shown. On an older Immich the frame picks from one album by name, as before; the mode follows the Immich version by itself, and sources set up earlier come back after an upgrade.
+- **Immich as the photo source.** Nothing has to be copied or converted by hand, and HEIC and RAW originals are handled on the server. On Immich 3.2 or later the frame picks from *photo sources*: albums, people (any of them, or all together in one photo), this day in earlier years, places, a date range, or the memories Immich shows that day (picked by Immich, birthdays included on 3.3 or later). Several sources can take turns by weight or be pooled, and some things are left out of every source: chosen people, chosen albums, archived photos unless asked for, and optionally screenshots. Each source keeps its own record of what it has shown. On an older Immich the frame picks from one album by name, as before; the mode follows the Immich version by itself, and sources set up earlier come back after an upgrade.
 - **Server-side processing.** Scaling, rotation, fit or fill, saturation, contrast and Floyd-Steinberg dithering all run on the server, the dithering compiled with Numba. Besides the classic dithering there is a colour-corrected variant that keeps skin from turning yellow on this panel.
 - **Low power.** The ESP32 only wakes to fetch and show a photo, and the server chooses and renders the following photo right after handing one over, so a timer wake-up has the radio on for about 5 seconds: 1.9 to connect, 0.4 for the server and the NFC tag, 2.4 to stream the image. The panel then refreshes for about 30 seconds with WiFi off while the ESP32 waits in light sleep, woken by the panel when it is done; on the developer's frame, at 18 wake-ups a day, that about halved the daily battery drain as read from the battery voltage. The panel is put to sleep before hibernating; the original author measured around 16 uA in deep sleep.
 - **Settings page.** Six sections: an overview of the frame, the photo sources, the picture (rotation, fit or fill, dithering and enhancement, with a live preview of the current and the next photo as the frame will show them, side by side with the saved settings if wanted), power and notifications, the Immich connection and the API key's permissions, and the system log. Changes are saved together from a bar that appears once something has changed. Names of people are never shown, only their faces. Available in English, Traditional Chinese, Simplified Chinese and Japanese.
@@ -101,8 +101,9 @@ A key with read permissions only is enough, and safer than one with full access 
 | `asset.download` | downloading the original to process |
 | `asset.statistics` | counting the photos of each source (Immich 3.2 or later) |
 | `person.read` | people sources and their faces (Immich 3.2 or later) |
+| `memory.read` | memories sources (Immich 3.2 or later) |
 
-The first four are all an Immich older than 3.2 needs. The settings page lists what the key in use may do and names anything missing; without `person.read`, people sources pause and the others carry on. Photos in Immich's locked folder are never shown: an API key cannot read them.
+The first four are all an Immich older than 3.2 needs. The settings page lists what the key in use may do and names anything missing; people sources pause without `person.read` and memories sources without `memory.read`; the others carry on. Photos in Immich's locked folder are never shown: an API key cannot read them.
 
 ### Run without Compose
 

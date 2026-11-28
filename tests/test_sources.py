@@ -3,8 +3,9 @@ Photo sources (epf/sources.py) and the routes around them, against a fake Immich
 
 The fake keeps a small library in memory and answers the endpoints the server
 uses, evaluating Search API v2 filters itself (all/any/none, or-branches,
-dates, places, camera make, visibility) and, when told to be an Immich older
-than 3.2, refusing them as a real one would. Run in the image like
+dates, places, camera make, visibility, asset ids) and, when told to be an
+Immich older than 3.2, refusing them as a real one would. It also shows a few
+memories for today, a birthday one naming its person. Run in the image like
 test_render.py:
 
     docker run --rm -v "$PWD/tests:/app/tests" <image> python -m unittest discover -s tests -v
@@ -113,7 +114,7 @@ def _matches(asset, search_filter):
                 return False
             if 'lt' in cond and asset['takenAt'] >= _parse_time(cond['lt']):
                 return False
-        elif key in ('type', 'visibility', 'make', 'country', 'city'):
+        elif key in ('id', 'type', 'visibility', 'make', 'country', 'city'):
             value = asset[key]
             if 'eq' in cond and value != cond['eq']:
                 return False
@@ -131,6 +132,24 @@ def _dto(asset):
             'exifInfo': {'dateTimeOriginal': asset['takenAt'].isoformat()}}
 
 
+# Today's memories: (year, type, library numbers). 60 is a video, 14 archived,
+# 0, 10 and 20 in the hidden album; 6 is in two memories
+MEMORY_ASSETS = ((TODAY.year - 1, 'on_this_day', (0, 6)), (TODAY.year - 2, 'on_this_day', (1, 7, 60)),
+                 (TODAY.year - 3, 'birthday', (10, 14, 20, 6)))
+
+
+def _memories():
+    """ Today's memories as Immich sends them: a birthday one names its person """
+    memories = []
+    for year, kind, numbers in MEMORY_ASSETS:
+        data = {'year': year}
+        if kind == 'birthday':
+            data.update(personId=P1, personName='Alice Example')
+        memories.append({'id': str(uuid.uuid4()), 'type': kind, 'data': data, 'isSaved': False,
+                         'assets': [dict(_dto(LIBRARY[n]), people=[]) for n in numbers]})
+    return memories
+
+
 def _jpeg(seed):
     out = io.BytesIO()
     Image.new('RGB', (120, 90), ((seed * 37) % 256, (seed * 91) % 256, (seed * 53) % 256)).save(out, 'JPEG')
@@ -141,6 +160,8 @@ class FakeImmich(http.server.BaseHTTPRequestHandler):
     version = (3, 3, 5)
     permissions = ['all']
     requests = Counter()
+    # The day the memories are for; any other day has none
+    memories_day = TODAY
 
     def _send(self, payload, status=200, kind='application/json'):
         body = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
@@ -181,6 +202,11 @@ class FakeImmich(http.server.BaseHTTPRequestHandler):
                                           {'id': P2, 'name': 'Bob Example', 'isHidden': False},
                                           {'id': P3, 'name': '', 'isHidden': False}],
                                'hasNextPage': False, 'total': 3, 'hidden': 0})
+        if url.path == '/api/memories':
+            if not {'all', 'memory.read'} & set(FakeImmich.permissions):
+                return self._send({'message': 'Missing required permission: memory.read'}, 403)
+            day = parse_qs(url.query).get('for', [''])[0]
+            return self._send(_memories() if day == FakeImmich.memories_day.isoformat() else [])
         if url.path == '/api/search/suggestions':
             kind = parse_qs(url.query).get('type', [''])[0]
             key = {'country': 'country', 'city': 'city'}.get(kind)
@@ -256,6 +282,8 @@ class Validation(unittest.TestCase):
                 sources.clean_source(bad)
         with self.assertRaises(sources.Invalid):
             sources.clean_sources([_source('album', 'a', albums=[FAMILY])] * 2)   # duplicate ids
+        self.assertEqual(sorted(sources.clean_source(_source('memories', 'm', albums=[FAMILY]))),
+                         ['enabled', 'id', 'name', 'type', 'weight'])              # nothing to set
 
     def test_shared_settings_keep_what_is_left_out(self):
         shared = sources.clean_shared({'mix': 'pool'}, {'exclude_people': [P3], 'exclude_screenshots': True})
@@ -325,6 +353,8 @@ class AgainstFakeImmich(unittest.TestCase):
     def setUp(self):
         FakeImmich.version = (3, 3, 5)
         FakeImmich.permissions = ['all']
+        FakeImmich.memories_day = TODAY
+        sources._memories['url'] = None
         config.current['immich'].update(json.loads(json.dumps(config.DEFAULT_CONFIG['immich'])))
         config.current['immich'].update({'url': f'http://127.0.0.1:{self.server.server_port}',
                                          'album': 'Family', 'dither_mode': 'classic'})
@@ -334,6 +364,7 @@ class AgainstFakeImmich(unittest.TestCase):
         state.last_photo.update({'asset_id': None, 'shown_at': None, 'taken_at': None,
                                  'original_path': None, 'source': None})
         state.preview_sources.clear()
+        state.issued_thumbnails.clear()
         for name in (tracking.history_file, tracking.tracking_file):
             open(name, 'w').close()
 
@@ -524,6 +555,50 @@ class AgainstFakeImmich(unittest.TestCase):
         self.assertEqual(os.environ.get('TZ', ''), config.CONTAINER_TZ)
         self.assertEqual(datetime.now().astimezone().utcoffset(), here)
 
+    def test_memories_of_today(self):
+        images = [_id(1000 + n) for n in (0, 6, 1, 7, 10, 14, 20)]
+        self.assertEqual(immich.memory_assets(TODAY), images)              # each once, no video
+        memories = _source('memories', 'm')
+        self.use(memories)
+        asked = FakeImmich.requests['GET /api/memories']
+        shown = {sources.choose()[0]['id'] for _ in range(60)}
+        self.assertEqual(shown, set(images) - {_id(1014)})                 # archived stays out
+        self.assertEqual(FakeImmich.requests['GET /api/memories'], asked + 1)   # asked once, then reused
+        preview = self.client.post('/sources/preview', json={'source': memories, 'shared': {'exclude_albums': []}})
+        self.assertEqual(preview.get_json()['count'], 6)
+        self.assertNotIn(b'Alice', preview.get_data())
+
+        # The shared exclusions hold for memories too
+        config.current['immich']['exclude_albums'] = [HIDDEN]
+        for _ in range(20):
+            self.assertNotIn(HIDDEN, BY_ID[sources.choose()[0]['id']]['albumIds'])
+        nxt = self.client.get('/next').get_json()
+        self.assertEqual(nxt['source']['type'], 'memories')
+        self.assertEqual(self.client.get('/download', headers={'batteryCap': '3900'}).status_code, 200)
+        with open(os.path.join(_TMP, 'events.jsonl'), encoding='utf-8') as handle:
+            self.assertNotIn('Alice', handle.read())                       # the birthday's name stays out
+
+        # A day without memories: the source has nothing and the others carry on
+        FakeImmich.memories_day = TODAY + timedelta(days=1)
+        sources._memories['url'] = None
+        self.assertEqual(sources.count(memories, config.immich()), 0)
+        self.assertEqual(self.client.post('/sources/preview', json={'source': memories, 'shared': {}}).get_json(),
+                         {'count': 0, 'samples': []})
+        with self.assertRaises(immich.ImmichError):
+            sources.choose()
+        self.use(memories, _source('album', 'a', albums=[FAMILY]))
+        self.assertEqual({sources.choose()[1]['id'] for _ in range(10)}, {'a'})
+
+        # A key that may not read memories: none, and the album still carries on
+        FakeImmich.memories_day = TODAY
+        FakeImmich.permissions = ['album.read', 'asset.read', 'asset.view', 'asset.download',
+                                  'asset.statistics', 'person.read']
+        sources._memories['url'] = None
+        self.assertEqual(sources.memory_ids(), [])
+        self.assertEqual({sources.choose()[1]['id'] for _ in range(10)}, {'a'})
+        info = self.client.get('/immich/info?refresh=1').get_json()
+        self.assertEqual(info['permissions']['missing'], ['memory.read'])
+
     def test_thumbnails_only_for_what_the_server_picked(self):
         self.assertEqual(self.client.get(f'/sources/thumbnail/{LIBRARY[0]["id"]}').status_code, 404)
         preview = self.client.post('/sources/preview', json={
@@ -565,7 +640,7 @@ class AgainstFakeImmich(unittest.TestCase):
     def test_key_permissions_reported(self):
         FakeImmich.permissions = ['album.read', 'asset.read', 'asset.view', 'asset.download']
         info = self.client.get('/immich/info?refresh=1').get_json()
-        self.assertEqual(info['permissions']['missing'], ['asset.statistics', 'person.read'])
+        self.assertEqual(info['permissions']['missing'], ['asset.statistics', 'person.read', 'memory.read'])
         self.assertEqual(info['mode'], 'sources')
 
 

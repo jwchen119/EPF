@@ -487,6 +487,28 @@ def list_people():
             break
     return people
 
+def memory_assets(day):
+    """
+    The images in the memories Immich shows on a day (a date): their ids, in
+    the memories' order, each once. A memory carries more than its photos - a
+    birthday memory names its person - and none of that leaves this function.
+    Raises ImmichError, with status 403 when the key may not read memories.
+    """
+    response = _call('GET', f"{base_url()}/api/memories", params={'for': day.isoformat()})
+    if response.status_code != 200:
+        raise ImmichError(f"Failed to fetch memories (Immich returned {response.status_code})",
+                          403 if response.status_code == 403 else 502)
+    try:
+        memories = response.json()
+    except ValueError:
+        raise ImmichError("Failed to fetch memories: Immich sent something that is not JSON", 502)
+    ids = []
+    for memory in memories if isinstance(memories, list) else []:
+        for asset in _images_only((memory or {}).get('assets')):
+            if asset.get('id') and asset['id'] not in ids:
+                ids.append(asset['id'])
+    return ids
+
 def fetch_person_thumbnail(person_id):
     """ (bytes, content type) of a person's face, for the settings page """
     try:

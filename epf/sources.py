@@ -2,16 +2,18 @@
 Photo sources: where the frame's photos come from on Immich 3.2 or later.
 
 A source is one way of finding photos - albums, people, this day in earlier
-years, places, a stretch of dates - kept in config.yaml as a list under
-immich.sources. For each photo the frame needs, one enabled source is drawn,
-by its weight or, when the sources are pooled, by its share of the photos;
-then a photo of that source it has not shown yet (tracking.py keeps one
-history per source). Conditions every source shares - no screenshots, no
+years, places, a stretch of dates, the memories Immich shows today - kept in
+config.yaml as a list under immich.sources. For each photo the frame needs,
+one enabled source is drawn, by its weight or, when the sources are pooled,
+by its share of the photos; then a photo of that source it has not shown yet
+(tracking.py keeps one history per source). Conditions every source shares - no
 archived photos, people and albums never to show - are added to each source's
 filter, so they hold whichever source a photo comes from.
 
 Each source becomes one Immich search filter (Search API v2, Immich 3.2.0):
 lists of ids match with all/any/none, and alternatives go in 'or' branches.
+Memories cannot be searched, so a memories source is the photos of today's
+memories, one branch per photo, and the shared conditions still apply.
 An older Immich only understands the album name; immich.select_asset handles
 that, and the settings page offers only the album there.
 """
@@ -26,7 +28,7 @@ from datetime import date, datetime, timedelta
 
 from . import config, immich, state, tracking
 
-TYPES = ('album', 'people', 'on_this_day', 'place', 'date_range')
+TYPES = ('album', 'people', 'on_this_day', 'place', 'date_range', 'memories')
 MATCHES = ('any', 'all')
 # The day itself, three days either side, or the whole month
 WINDOWS = ('day', 'week', 'month')
@@ -53,6 +55,13 @@ COUNT_TTL = 600
 # A source is listed in full only when random samples stop finding unshown
 # photos; this bounds that listing
 LIST_LIMIT = 50000
+# Today's memories are asked for again after this long; Immich makes them at
+# night, so this only matters on the day it does
+MEMORIES_TTL = 600
+# At most this many of their photos, one or-branch each: Immich puts up to
+# about 20 in a memory, one memory per earlier year, and answers 500 branches
+# in about 60 ms
+MAX_MEMORY_PHOTOS = 500
 
 _IMMICH_ID = re.compile(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
 _SOURCE_ID = re.compile(r'^[A-Za-z0-9_-]{1,24}$')
@@ -235,8 +244,36 @@ def shared_filter(settings):
         search_filter['make'] = {'ne': None}
     return search_filter
 
+_memories = {'url': None, 'day': None, 'at': 0.0, 'ids': []}
+_memories_lock = threading.Lock()
+
+def memory_ids(today=None):
+    """
+    The photos of the memories Immich shows today, reused for MEMORIES_TTL.
+    A key that may not read memories gets none, so the other sources carry on.
+    """
+    day = today or date.today()
+    url = immich.base_url()
+    now = time.monotonic()
+    with _memories_lock:
+        if (_memories['url'] == url and _memories['day'] == day
+                and now - _memories['at'] < MEMORIES_TTL):
+            return _memories['ids']
+    try:
+        ids = immich.memory_assets(day)[:MAX_MEMORY_PHOTOS]
+    except immich.ImmichError as error:
+        if error.status != 403:
+            raise
+        ids = []
+    with _memories_lock:
+        _memories.update({'url': url, 'day': day, 'at': now, 'ids': ids})
+    return ids
+
 def source_filter(source, settings):
-    """ The Immich search filter for one source, with the shared settings added """
+    """
+    The Immich search filter for one source, with the shared settings added;
+    None for a memories source on a day Immich shows no memories
+    """
     search_filter = shared_filter(settings)
     exclude_people = list(settings.get('exclude_people') or [])
     exclude_albums = list(settings.get('exclude_albums') or [])
@@ -262,6 +299,12 @@ def source_filter(source, settings):
         start = date.fromisoformat(source['start'])
         end = date.fromisoformat(source['end']) + timedelta(days=1)
         search_filter['takenAt'] = {'gte': _local_midnight(start), 'lt': _local_midnight(end)}
+    elif kind == 'memories':
+        ids = memory_ids()
+        if not ids:
+            return None
+        # A search takes one id per condition, so each photo is a branch
+        search_filter['or'] = [{'id': {'eq': asset_id}} for asset_id in ids]
     # An id in both any/all and none matches nothing, which is what the
     # person asked for: excluded wins
     if exclude_people:
@@ -278,6 +321,8 @@ _counts_lock = threading.Lock()
 def count(source, settings):
     """ How many photos a source has now; reused for COUNT_TTL """
     search_filter = source_filter(source, settings)
+    if search_filter is None:
+        return 0
     key = json.dumps(search_filter, sort_keys=True)
     now = time.monotonic()
     with _counts_lock:
@@ -456,6 +501,8 @@ def choose(settings=None):
     newest = settings.get('image_order') == 'newest'
     for source in _weighted_order([source for source, _ in live], weights):
         search_filter = source_filter(source, settings)
+        if search_filter is None:
+            continue
         key = history_key(source)
         asset = (_pick_newest if newest else _pick_random)(source, search_filter, key)
         if asset:

@@ -581,6 +581,7 @@ const PERMISSION_USES = {
     'asset.download': 'perm.assetDownload',
     'asset.statistics': 'perm.assetStatistics',
     'person.read': 'perm.personRead',
+    'memory.read': 'perm.memoryRead',
 };
 
 function loadImmichInfo(refresh) {

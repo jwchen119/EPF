@@ -5,7 +5,7 @@ Server-side pieces of the e-paper photo frame.
   state     in-memory runtime state shared between requests
   eventlog  the rolling record of check-ins and changes
   tracking  which photos have already been shown, overall and per source
-  immich    talking to Immich (version, features, searches, albums, people),
+  immich    talking to Immich (version, features, searches, albums, people, memories),
             and choosing the next photo from the one album on older Immich
   sources   the photo sources (Immich 3.2 or later) and choosing which photo comes next
   imaging   crop, enhance, dither and pack for the panel

@@ -506,9 +506,9 @@ def upcoming_photo():
 # --------------------------------------------------- photo sources, for the page
 
 # What the page needs to do its work in each mode: album mode reads albums and
-# downloads photos; photo sources also count them and list people
+# downloads photos; photo sources also count them, list people and read memories
 ALBUM_PERMISSIONS = ['album.read', 'asset.read', 'asset.view', 'asset.download']
-SOURCES_PERMISSIONS = ['asset.statistics', 'person.read']
+SOURCES_PERMISSIONS = ['asset.statistics', 'person.read', 'memory.read']
 # How long the people list and the places are reused before Immich is asked again
 LISTS_TTL = 600
 # Sample thumbnails handed to the page stay viewable this long
@@ -668,9 +668,10 @@ def preview_source():
         settings_now = _request_settings(body)
     except sources.Invalid as error:
         return _no_store(jsonify({'error': 'invalid', 'detail': str(error)})), 400
-    search_filter = sources.source_filter(source, settings_now)
     try:
-        total = immich.count_assets(search_filter)
+        search_filter = sources.source_filter(source, settings_now)
+        # None: a memories source on a day without memories
+        total = immich.count_assets(search_filter) if search_filter else 0
         samples = [asset['id'] for asset in immich.random_assets(search_filter, 6)] if total else []
     except immich.ImmichError as error:
         return _no_store(jsonify({'error': error.message})), error.status
