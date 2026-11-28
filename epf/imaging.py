@@ -136,7 +136,7 @@ def depalette_image(pixels, palette):
 def scale_img_in_memory(image, rotation=270, display_mode='fill', enhanced=1.0,
                         contrast=1.0, strength=1.0, dither_mode='classic',
                         target_width=800, target_height=480, bg_color=(255, 255, 255),
-                        panel_palette=None, dot_gain=None, correction=None):
+                        panel_palette=None, dot_gain=None, correction=None, brightness=1.0):
     """
     Rotate, fit or crop to the panel, enhance, then dither. Returns a BytesIO BMP.
 
@@ -148,11 +148,12 @@ def scale_img_in_memory(image, rotation=270, display_mode='fill', enhanced=1.0,
     :param display_mode: 'fit' to letterbox, 'fill' to centre-crop
     :param enhanced: saturation, via PIL ImageEnhance.Color
     :param contrast: contrast, via PIL ImageEnhance.Contrast
-    :param strength: scales the Floyd-Steinberg error diffusion (classic only)
+    :param strength: scales the Floyd-Steinberg error diffusion (not used by poster)
     :param dither_mode: see epf/dither.py
     :param panel_palette: the panel's colours, for every dither but classic
     :param dot_gain: the panel's dot gain, default dither.DOT_GAIN
     :param correction: classic_cc's adjustments, see dither.dither()
+    :param brightness: linear's mid-tone lift, see dither.dither()
     :return: BytesIO object
     """
 
@@ -209,7 +210,8 @@ def scale_img_in_memory(image, rotation=270, display_mode='fill', enhanced=1.0,
 
     output_img = dither.dither(enhanced_img, dither_mode, strength,
                                panel_palette or CALIBRATED_PALETTE,
-                               dither.DOT_GAIN if dot_gain is None else dot_gain, correction)
+                               dither.DOT_GAIN if dot_gain is None else dot_gain, correction,
+                               brightness)
     output_img = Image.fromarray(output_img, mode="RGB")
 
     # Add date if available

@@ -1027,7 +1027,7 @@ function confirmReset() {
         document.getElementById(id).checked = !!DEFAULT_SETTINGS[id];
     });
 
-    ['enhanced', 'contrast', 'strength', 'cc_strength', 'cc_chroma', 'cc_warmth', 'cc_tint'].forEach(id => {
+    ['enhanced', 'contrast', 'strength', 'cc_strength', 'cc_chroma', 'cc_warmth', 'cc_tint', 'brightness'].forEach(id => {
         const sliderElement = document.getElementById(id);
         sliderElement.value = DEFAULT_SETTINGS[id];
         updateSliderValue(sliderElement);

@@ -1,7 +1,7 @@
 """
-Floyd-Steinberg dithering to the panel's six colours, compiled with Numba.
+Dithering to the panel's six colours, compiled with Numba.
 
-Two algorithms, both returning the image in the six *pure* colours, which is
+Four algorithms, all returning the image in the six *pure* colours, which is
 what the packing step maps onto the panel's colour codes:
 
 classic   The former Cython module's convert_image (cpy.pyx), line for line:
@@ -27,6 +27,23 @@ classic_cc
           (epf/calibration.py), and four adjustments fine-tune it without
           one: the share of the correction applied, a chroma multiplier, and
           CIELAB b* (warmth) and a* (tint) offsets; see dither().
+
+linear    Floyd-Steinberg done where the panel's colours really are: in
+          linear light, against the calibrated palette, with the nearest
+          colour chosen in OKLab and the error kept in floating point.
+          Alternate rows are scanned in opposite directions. Before any
+          error is diffused every pixel is moved to the nearest colour the
+          six inks can mix (_into_gamut): a colour outside that range, a
+          red brighter than the red ink, leaves an error that never cancels,
+          builds up across the area and spills into its neighbours as a
+          hard diagonal edge. A brightness above 1 lifts the mid-tones
+          first, because the panel's white is a light grey and a faithful
+          rendering looks dark beside a white mount.
+
+poster    No error diffusion, for posters and flat graphics. Each pixel
+          becomes one ink, or a regular 2x2 pattern of two inks in quarter
+          steps, whichever is nearest in OKLab on the calibrated palette, so
+          flat areas stay flat and edges stay sharp.
 
 Numba compiles each function on first use (about a second) and caches the
 machine code in __pycache__, so later processes start quickly.
@@ -105,20 +122,157 @@ def _classic(px, pal, strength):
     return idx
 
 
+@njit(cache=True)
+def _oklab(r, g, b):
+    """ Linear RGB to OKLab, where distance follows how different colours look """
+    l = np.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+    m = np.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+    s = np.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+    return (0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+            1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+            0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s)
+
+
+@njit(cache=True)
+def _into_gamut(c, pal):
+    """
+    Move colour c (linear RGB, in place) to the nearest colour the palette can
+    mix. Frank-Wolfe: start at a palette colour and keep stepping towards
+    whichever palette colour lies most in the direction of c. A colour already
+    inside comes back unchanged, to within the stopping tolerance.
+    """
+    x0, x1, x2 = pal[0, 0], pal[0, 1], pal[0, 2]
+    for _ in range(60):
+        best = 0
+        best_g = -1e30
+        for i in range(pal.shape[0]):
+            g = (c[0] - x0) * pal[i, 0] + (c[1] - x1) * pal[i, 1] + (c[2] - x2) * pal[i, 2]
+            if g > best_g:
+                best_g = g
+                best = i
+        d0, d1, d2 = pal[best, 0] - x0, pal[best, 1] - x1, pal[best, 2] - x2
+        num = (c[0] - x0) * d0 + (c[1] - x1) * d1 + (c[2] - x2) * d2
+        den = d0 * d0 + d1 * d1 + d2 * d2
+        if num < 1e-6 or den < 1e-12:
+            break
+        t = min(num / den, 1.0)
+        x0 += t * d0
+        x1 += t * d1
+        x2 += t * d2
+    c[0], c[1], c[2] = x0, x1, x2
+
+
+@njit(cache=True)
+def _linear(buf, pal, strength):
+    """ The linear dither. buf is linear-light float64 (h, w, 3), modified in place; pal likewise (n, 3). """
+    h, w, _ = buf.shape
+    n = pal.shape[0]
+    idx = np.zeros((h, w), dtype=np.uint8)
+    plab = np.zeros((n, 3))
+    for i in range(n):
+        plab[i, 0], plab[i, 1], plab[i, 2] = _oklab(pal[i, 0], pal[i, 1], pal[i, 2])
+    for y in range(h):
+        for x in range(w):
+            _into_gamut(buf[y, x], pal)
+    v = np.zeros(3)
+    for y in range(h):
+        step = -1 if (y & 1) else 1
+        for k in range(w):
+            x = k if step == 1 else w - 1 - k
+            # A safety net only, now that every pixel starts inside the gamut
+            for c in range(3):
+                v[c] = min(max(buf[y, x, c], -0.5), 1.5)
+            l, a, b = _oklab(v[0], v[1], v[2])
+            best = 0
+            best_d = 1e30
+            for i in range(n):
+                d = (l - plab[i, 0]) ** 2 + (a - plab[i, 1]) ** 2 + (b - plab[i, 2]) ** 2
+                if d < best_d:
+                    best_d = d
+                    best = i
+            idx[y, x] = best
+            for c in range(3):
+                e = (v[c] - pal[best, c]) * strength
+                xs = x + step
+                if 0 <= xs < w:
+                    buf[y, xs, c] += e * 0.4375
+                if y + 1 < h:
+                    xs = x - step
+                    if 0 <= xs < w:
+                        buf[y + 1, xs, c] += e * 0.1875
+                    buf[y + 1, x, c] += e * 0.3125
+                    xs = x + step
+                    if 0 <= xs < w:
+                        buf[y + 1, xs, c] += e * 0.0625
+    return idx
+
+
+@njit(cache=True)
+def _poster(buf, pal):
+    """ The poster rendering. buf is linear-light float64 (h, w, 3); pal likewise (n, 3). """
+    h, w, _ = buf.shape
+    n = pal.shape[0]
+    idx = np.zeros((h, w), dtype=np.uint8)
+    # Every candidate: first ink, second ink, quarters of the second
+    m = n + 3 * n * (n - 1) // 2
+    clab = np.zeros((m, 3))
+    mix = np.zeros((m, 3), dtype=np.int64)
+    q = 0
+    for i in range(n):
+        clab[q, 0], clab[q, 1], clab[q, 2] = _oklab(pal[i, 0], pal[i, 1], pal[i, 2])
+        mix[q, 0], mix[q, 1], mix[q, 2] = i, i, 0
+        q += 1
+    for i in range(n):
+        for j in range(i + 1, n):
+            for k in range(1, 4):
+                t = k / 4.0
+                clab[q, 0], clab[q, 1], clab[q, 2] = _oklab(
+                    pal[i, 0] * (1 - t) + pal[j, 0] * t,
+                    pal[i, 1] * (1 - t) + pal[j, 1] * t,
+                    pal[i, 2] * (1 - t) + pal[j, 2] * t)
+                mix[q, 0], mix[q, 1], mix[q, 2] = i, j, k
+                q += 1
+    # Which pixels of a 2x2 cell take the second ink as its share grows
+    order = np.array([0, 2, 3, 1])
+    for y in range(h):
+        for x in range(w):
+            l, a, b = _oklab(buf[y, x, 0], buf[y, x, 1], buf[y, x, 2])
+            best = 0
+            best_d = 1e30
+            for i in range(m):
+                d = (l - clab[i, 0]) ** 2 + (a - clab[i, 1]) ** 2 + (b - clab[i, 2]) ** 2
+                if d < best_d:
+                    best_d = d
+                    best = i
+            if order[(y & 1) * 2 + (x & 1)] < mix[best, 2]:
+                idx[y, x] = mix[best, 1]
+            else:
+                idx[y, x] = mix[best, 0]
+    return idx
+
+
 def dither(image, mode='classic', strength=1.0, measured_palette=None, dot_gain=DOT_GAIN,
-           correction=None):
+           correction=None, brightness=1.0):
     """
     Dither a PIL image to the panel's six colours.
 
     Returns an HxWx3 uint8 array holding only the six pure colours.
     measured_palette is the panel's measured colours as 0..255 RGB triples, in
-    PURE's index order; required for classic_cc. dot_gain is the
+    PURE's index order; required for every mode but classic. dot_gain is the
     panel's (see DOT_GAIN). correction holds classic_cc's adjustments, any of
     CC_NEUTRAL's keys: 'strength' the share of the correction applied (0 is
     plain classic), 'chroma' a multiplier on the photo's chroma, 'warmth' and
     'tint' CIELAB b* and a* offsets (positive is warmer, more magenta).
+    brightness is linear's mid-tone lift: v ** (1 / brightness) on the sRGB
+    values, so black and white stay where they are.
     """
     rgb = np.asarray(image.convert('RGB'))
+    if mode in ('linear', 'poster'):
+        pal_lin = _to_linear(np.asarray(measured_palette, dtype=np.float64) / 255.0)
+        if mode == 'poster':
+            return PURE8[_poster(_to_linear(rgb / 255.0), pal_lin)]
+        lifted = (rgb / 255.0) ** (1.0 / brightness)
+        return PURE8[_linear(_to_linear(lifted), pal_lin, float(strength))]
     if mode == 'classic_cc':
         adjust = dict(CC_NEUTRAL, **(correction or {}))
         px = rgb.astype(np.int64)

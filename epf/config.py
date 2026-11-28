@@ -28,7 +28,7 @@ DEFAULT_CONFIG = {
         'strength': 0.8,                # From 0.0 .. 1.0
         'display_mode': 'fill',         # fit/fill
         'image_order': 'random',        # random/newest
-        'dither_mode': 'classic',       # classic/classic_cc, see epf/dither.py
+        'dither_mode': 'classic',       # classic/classic_cc/linear/poster, see epf/dither.py
         # Fine-tuning for classic_cc, see epf/dither.py: the share of the colour
         # correction applied, a chroma multiplier, and CIELAB offsets towards
         # warm (b*) and magenta (a*)
@@ -36,6 +36,7 @@ DEFAULT_CONFIG = {
         'cc_chroma': 1.0,               # 0.5 .. 1.5
         'cc_warmth': 0.0,               # -10 .. 10
         'cc_tint': 0.0,                 # -10 .. 10
+        'brightness': 1.2,              # 0.6 .. 2.0, linear's mid-tone lift (1.0 = none)
         'sleep_start_hour': 23,         # Sleep start time 23:00 (11:00 PM)
         'sleep_start_minute': 0,
         'sleep_end_hour': 6,            # Sleep end time 6:00 (6:00 AM)

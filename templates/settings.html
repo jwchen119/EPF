@@ -236,12 +236,16 @@
                             %}selected{% endif %}>Classic</option>
                         <option value="classic_cc" data-i18n="dither.classic_cc" {% if config['immich']['dither_mode']=='classic_cc'
                             %}selected{% endif %}>Classic with colour correction</option>
+                        <option value="linear" data-i18n="dither.linear" {% if config['immich']['dither_mode']=='linear'
+                            %}selected{% endif %}>Natural (linear light)</option>
+                        <option value="poster" data-i18n="dither.poster" {% if config['immich']['dither_mode']=='poster'
+                            %}selected{% endif %}>Poster (flat colours)</option>
                     </select>
                 </div>
 
                 {# Each control lists, in data-modes, the methods that use it; the
                    rest are hidden but still submitted, so their values are kept #}
-                <div class="form-group" data-modes="classic">
+                <div class="form-group" data-modes="classic linear poster">
                     <label for="enhanced" data-i18n="label.enhanced">Color Enhancement:</label>
                     <div class="slider-container">
                         <input type="range" id="enhanced" name="enhanced" min="0.0" max="2.0" step="0.1"
@@ -250,7 +254,7 @@
                     </div>
                 </div>
 
-                <div class="form-group" data-modes="classic classic_cc">
+                <div class="form-group" data-modes="classic classic_cc linear poster">
                     <label for="contrast" data-i18n="label.contrast">Contrast:</label>
                     <div class="slider-container">
                         <input type="range" id="contrast" name="contrast" min="0.0" max="2.0" step="0.1"
@@ -259,7 +263,18 @@
                     </div>
                 </div>
 
-                <div class="form-group" data-modes="classic classic_cc">
+                <div class="form-group" data-modes="linear">
+                    <label for="brightness" data-i18n="label.brightness">Brightness:</label>
+                    <div class="slider-container">
+                        <input type="range" id="brightness" name="brightness" min="0.6" max="2.0" step="0.1"
+                            value="{{ config['immich']['brightness']|default('1.2') }}" oninput="updateSliderValue(this)">
+                        <output class="slider-value">{{ config['immich']['brightness']|default('1.2') }}</output>
+                    </div>
+                    <p class="hint" data-i18n="hint.brightness">Lifts the mid-tones; black and white stay
+                        where they are. 1.0 is the photo as it is.</p>
+                </div>
+
+                <div class="form-group" data-modes="classic classic_cc linear">
                     <label for="strength" data-i18n="label.strength">Dithering Strength:</label>
                     <div class="slider-container">
                         <input type="range" id="strength" name="strength" min="0.0" max="1.0" step="0.1"
@@ -322,8 +337,7 @@
                     </svg>
                     <h2 class="card-title" data-i18n="card.colour">Panel Calibration</h2>
                 </div>
-                <p class="hint card-intro" data-i18n="hint.calibCard">Used by "Classic with colour correction";
-                    Classic does not use it.</p>
+                <p class="hint card-intro" data-i18n="hint.calibCard">Used by every method except Classic.</p>
 
                 <div class="form-group">
                     <p class="calib-state" id="calibState"></p>

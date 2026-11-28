@@ -77,6 +77,11 @@ CLASSIC = [
 # Recorded from the 1.4.0 image
 CLASSIC_CC = '7e455f7b57b41032'
 CARD = '99401c7e204394d1'
+# Recorded from the 1.4.2+linear.1 image (x86-64), where the two methods were added
+LINEAR = 'fb510ac7d7ef931a'
+POSTER = '7d58c029ea108534'
+# A panel as measured in use: darker red and blue than the pure colours suggest
+PANEL = [(27, 23, 40), (255, 255, 255), (255, 250, 47), (148, 51, 43), (55, 86, 182), (50, 95, 65)]
 
 
 class Render(unittest.TestCase):
@@ -103,6 +108,40 @@ class Render(unittest.TestCase):
             panel_palette=measured['palette'], dot_gain=measured['dot_gain'],
             correction={'strength': 0.8, 'chroma': 1.0, 'warmth': 0.0, 'tint': 0.0})
         self.assertEqual(_sha(imaging.pack_bmp_for_panel(bmp).getvalue()), CLASSIC_CC)
+
+    def test_linear(self):
+        bmp = imaging.scale_img_in_memory(
+            self.photos['noisy'], rotation=270, display_mode='fill', enhanced=1.0,
+            contrast=1.0, strength=1.0, dither_mode='linear', panel_palette=PANEL,
+            brightness=1.2)
+        self.assertEqual(_sha(imaging.pack_bmp_for_panel(bmp).getvalue()), LINEAR)
+
+    def test_poster(self):
+        bmp = imaging.scale_img_in_memory(
+            self.photos['noisy'], rotation=0, display_mode='fit', enhanced=1.0,
+            contrast=1.0, dither_mode='poster', panel_palette=PANEL)
+        self.assertEqual(_sha(imaging.pack_bmp_for_panel(bmp).getvalue()), POSTER)
+
+    def test_linear_keeps_reachable_colours(self):
+        # A flat grey the panel can mix must come out as that grey on average:
+        # the gamut step may only move colours the six inks cannot reach
+        grey = Image.new('RGB', (64, 64), (150, 150, 150))
+        pure = dither.dither(grey, 'linear', 1.0, PANEL)
+        index = np.argmin(((pure[:, :, None].astype(int) - dither.PURE8[None, None]) ** 2).sum(-1), -1)
+        shown = dither._to_linear(np.asarray(PANEL) / 255.0)[index].mean(axis=(0, 1))
+        wanted = dither._to_linear(np.full(3, 150 / 255.0))
+        self.assertLess(np.abs(shown - wanted).max(), 0.01)
+
+    def test_linear_contains_unreachable_colours(self):
+        # A red brighter than the red ink beside a grey: the red's leftover
+        # error must not spill into the grey (it used to, as a red band)
+        img = np.full((64, 128, 3), 150, dtype=np.uint8)
+        img[:, :64] = (230, 20, 30)
+        pure = dither.dither(Image.fromarray(img), 'linear', 1.0, PANEL)
+        index = np.argmin(((pure[:, :, None].astype(int) - dither.PURE8[None, None]) ** 2).sum(-1), -1)
+        shown = dither._to_linear(np.asarray(PANEL) / 255.0)[index][:, 72:].mean(axis=(0, 1))
+        wanted = dither._to_linear(np.full(3, 150 / 255.0))
+        self.assertLess(np.abs(shown - wanted).max(), 0.02)
 
     def test_calibration_card(self):
         card = Image.fromarray(imaging.calibration_card())

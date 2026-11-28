@@ -118,6 +118,7 @@ def settings():
     # Field name -> how to read it. Anything absent is treated as text.
     number = {'rotation': int, 'enhanced': float, 'contrast': float, 'strength': float,
               'cc_strength': float, 'cc_chroma': float, 'cc_warmth': float, 'cc_tint': float,
+              'brightness': float,
               'sleep_start_hour': int, 'sleep_start_minute': int,
               'sleep_end_hour': int, 'sleep_end_minute': int, 'wakeup_interval': int,
               'battery_threshold': int, 'min_interval_hours': int}
@@ -375,16 +376,19 @@ def upcoming_photo():
 # ------------------------------------------------ preparing the next photo
 
 RENDER_KEYS = ('rotation', 'display_mode', 'enhanced', 'contrast', 'strength',
-               'cc_strength', 'cc_chroma', 'cc_warmth', 'cc_tint')
-# classic_cc's fine-tuning, kept within what the settings page offers
+               'cc_strength', 'cc_chroma', 'cc_warmth', 'cc_tint', 'brightness')
+# classic_cc's fine-tuning and linear's brightness, kept within what the
+# settings page offers
 CC_RANGES = {'cc_strength': (0.0, 1.0), 'cc_chroma': (0.5, 1.5),
-             'cc_warmth': (-10.0, 10.0), 'cc_tint': (-10.0, 10.0)}
-# See epf/dither.py: classic, and classic with the colour-correction table
-DITHER_MODES = ('classic', 'classic_cc')
+             'cc_warmth': (-10.0, 10.0), 'cc_tint': (-10.0, 10.0),
+             'brightness': (0.6, 2.0)}
+# See epf/dither.py: classic, classic with the colour-correction table, the
+# linear-light dither and the flat poster rendering
+DITHER_MODES = ('classic', 'classic_cc', 'linear', 'poster')
 
 def cc_setting(settings, key):
     """
-    One of classic_cc's settings, within CC_RANGES. config.yaml may be edited
+    One of the settings in CC_RANGES, within its range. config.yaml may be edited
     by hand, so a missing or unreadable value is the default.
     """
     low, high = CC_RANGES[key]
@@ -463,6 +467,13 @@ def render_asset(selected, dither_mode='classic'):
         correction = {'strength': share, 'chroma': cc_setting(settings_now, 'cc_chroma'),
                       'warmth': cc_setting(settings_now, 'cc_warmth'),
                       'tint': cc_setting(settings_now, 'cc_tint')}
+    brightness = 1.0
+    if dither_mode in ('linear', 'poster'):
+        # Both work on the panel's calibrated colours; saturation, contrast
+        # and (linear only) strength apply as set
+        panel_palette = calibration.current()['palette']
+        if dither_mode == 'linear':
+            brightness = cc_setting(settings_now, 'brightness')
     processed = imaging.scale_img_in_memory(
         image,
         rotation=settings_now['rotation'],
@@ -474,6 +485,7 @@ def render_asset(selected, dither_mode='classic'):
         panel_palette=panel_palette,
         dot_gain=dot_gain,
         correction=correction,
+        brightness=brightness,
     )
     lap('process_ms')
     c_code = imaging.pack_bmp_for_panel(processed)
