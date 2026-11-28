@@ -70,7 +70,8 @@ def inject_current_photo():
         # The configured server rather than my.immich.app, so the link opens the
         # web UI on the LAN instead of needing an internet round trip
         'link': immich.photo_link(state.last_photo['asset_id']),
-        'shown_at': shown_at.strftime('%Y-%m-%d %H:%M') if shown_at else '',
+        # Kept with its offset, so a new time zone shows it in the new one
+        'shown_at': shown_at.astimezone().strftime('%Y-%m-%d %H:%M') if shown_at else '',
         # The photo source it came from, named as sources.describe() does
         'source': state.last_photo.get('source'),
     }}
@@ -117,6 +118,8 @@ def settings():
                                defaults=_flat_defaults(),
                                battery_voltage=voltage,
                                battery_percentage=percentage,
+                               timezones=config.zone_groups(config.immich().get('timezone') or ''),
+                               container_zone=config.container_zone(),
                                error=error)
 
     if request.method != 'POST':
@@ -257,6 +260,8 @@ def _check_settings(submitted):
             return f"'{key}' is out of range"
     if not 1 <= values['wakeup_interval'] <= 1440:
         return "'wakeup_interval' is out of range"
+    if values.get('timezone') and values['timezone'] not in config.zone_names():
+        return f"Unknown time zone '{values['timezone']}'"
     notify_values = submitted['notify']
     if not 1 <= notify_values['battery_threshold'] <= 100:
         return "'battery_threshold' is out of range"
@@ -310,7 +315,8 @@ def status():
     """
     # The device is silent between wake-ups, so "connected" can only mean
     # "checked in recently enough", measured against its own wake-up interval.
-    last_seen = (datetime.fromtimestamp(state.battery['updated'])
+    # Compared with their offsets, as the time zone may have changed since.
+    last_seen = (datetime.fromtimestamp(state.battery['updated']).astimezone()
                  if state.battery['updated'] else None)
     shown_at = state.last_photo['shown_at']
     if shown_at and (last_seen is None or shown_at > last_seen):
@@ -319,13 +325,13 @@ def status():
     if last_seen is None:
         frame = {'state': 'unknown', 'code': 'never', 'minutes_ago': None}
     else:
-        minutes_ago = max(0, int((datetime.now() - last_seen).total_seconds() // 60))
+        minutes_ago = max(0, int((datetime.now().astimezone() - last_seen).total_seconds() // 60))
         interval = int(config.immich()['wakeup_interval'])
         frame = {
             'state': 'ok' if minutes_ago <= interval * 2 else 'warn',
             'code': 'seen',
             'minutes_ago': minutes_ago,
-            'last_seen': last_seen.strftime('%Y-%m-%d %H:%M'),
+            'last_seen': last_seen.astimezone().strftime('%Y-%m-%d %H:%M'),
         }
 
     # When it will look again, as /sleep would answer it now
@@ -1120,7 +1126,7 @@ def process_and_download():
             timing.update(render_timing)
             timing['prerendered'] = False
 
-        state.last_photo.update({'asset_id': asset_id, 'shown_at': datetime.now(),
+        state.last_photo.update({'asset_id': asset_id, 'shown_at': datetime.now().astimezone(),
                                  'taken_at': immich.taken_at_text(selected),
                                  'original_path': selected.get('originalPath'),
                                  'source': choice['source']})
@@ -1174,7 +1180,8 @@ def process_and_download():
 def get_sleep_duration():
     """
     How long the frame should sleep, in milliseconds. Derived from local time, so
-    TZ has to be set or the quiet hours land at the wrong time of day.
+    the time zone (the settings page's, or TZ) has to be right or the quiet
+    hours land at the wrong time of day.
     """
     now = datetime.now()
     next_wakeup = next_wakeup_time(now)
@@ -1243,7 +1250,7 @@ def sync_time_with_ntp():
     The time according to NTP.
 
     Note this only *reports* the time: nothing sets the system clock from it, so
-    a wrong clock in the container stays wrong. TZ is what matters in practice.
+    a wrong clock in the container stays wrong. The time zone is what matters in practice.
     """
     try:
         client = ntplib.NTPClient()

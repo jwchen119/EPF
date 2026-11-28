@@ -449,6 +449,20 @@
                             <h3 class="card-title" data-i18n="card.power">Power Management</h3>
                         </div>
                         <div class="form-group">
+                            <label for="timezone" data-i18n="label.timezone">Time Zone</label>
+                            {% set chosen_zone = config['immich']['timezone'] %}
+                            <select id="timezone" name="timezone" data-container-zone="{{ container_zone }}">
+                                <option value="" id="timezoneContainer">Container setting ({{ container_zone }})</option>
+                                {% for region, zones in timezones %}
+                                <optgroup label="{{ region }}">
+                                    {% for name, label in zones %}<option value="{{ name }}" {% if chosen_zone == name %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                                </optgroup>
+                                {% endfor %}
+                            </select>
+                            <p class="hint" id="timezoneHint" data-i18n="hint.timezone">The sleep time and wake-ups below are counted in this zone.</p>
+                            <button type="button" class="reset-btn small" id="timezoneDevice" hidden></button>
+                        </div>
+                        <div class="form-group">
                             <label for="sleep_start_hour" data-i18n="label.sleepRange">Sleep Time Range</label>
                             <div class="time-input">
                                 {% for key, count, step in [('sleep_start_hour', 24, 1), ('sleep_start_minute', 60, 1)] %}

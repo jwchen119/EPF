@@ -9,6 +9,9 @@ config was when the process started.
 """
 import copy
 import os
+import time
+from datetime import datetime
+from zoneinfo import ZoneInfo, available_timezones
 
 import yaml
 from watchdog.events import FileSystemEventHandler
@@ -50,6 +53,9 @@ DEFAULT_CONFIG = {
         'sleep_end_hour': 6,            # Sleep end time 6:00 (6:00 AM)
         'sleep_end_minute': 0,
         'wakeup_interval': 60,          # Minutes
+        # The zone the sleep window and wake-ups are counted in, an IANA name
+        # such as 'Asia/Taipei'; empty follows the container's TZ
+        'timezone': '',
     },
     'notify': {
         'enabled': False,               # Master switch
@@ -83,6 +89,96 @@ def sections():
     """ The names of the configuration sections, in a stable order """
     return list(DEFAULT_CONFIG.keys())
 
+# ------------------------------------------------------------------ time zone
+
+# The container's own TZ, which an empty 'timezone' setting falls back to. Read
+# at import, before apply_timezone() has changed the variable.
+CONTAINER_TZ = os.environ.get('TZ', '')
+
+# In the zone data but not places: a link to the system's zone, and tzdata's placeholder
+_NOT_ZONES = {'localtime', 'Factory', 'posixrules'}
+# The settings page lists the zones under these, and UTC; the Etc/GMT±n
+# zones (with their inverted signs) are accepted but not listed
+ZONE_REGIONS = ('Africa', 'America', 'Antarctica', 'Arctic', 'Asia', 'Atlantic',
+                'Australia', 'Europe', 'Indian', 'Pacific')
+_zones = None
+
+def zone_names():
+    """ Every zone the system's zone data holds, which TZ can name; empty without zone data """
+    global _zones
+    if _zones is None:
+        try:
+            _zones = frozenset(available_timezones()) - _NOT_ZONES
+        except Exception:
+            _zones = frozenset()
+    return _zones
+
+def container_zone():
+    """ The zone the container runs in without the setting, by name as far as one is known """
+    if CONTAINER_TZ:
+        return CONTAINER_TZ.lstrip(':')
+    # Where /etc/localtime points, as on a host without TZ; UTC in the image
+    target = os.path.realpath('/etc/localtime')
+    return target.split('/zoneinfo/', 1)[1] if '/zoneinfo/' in target else 'UTC'
+
+def zone_groups(chosen=''):
+    """
+    The zones the settings page offers, as [(region, [(name, label), ...])]: by
+    region, each labelled with its offset from UTC now. A chosen zone that is
+    not listed (an Etc/GMT±n set by hand) is added under its own heading.
+    """
+    now = datetime.now().astimezone()
+
+    def label(name):
+        try:
+            offset = now.astimezone(ZoneInfo(name)).utcoffset()
+        except Exception:
+            return name
+        minutes = int(offset.total_seconds() // 60)
+        sign = '+' if minutes >= 0 else '-'
+        hours, minutes = divmod(abs(minutes), 60)
+        return f"{name.replace('_', ' ')} (UTC{sign}{hours:02d}:{minutes:02d})"
+
+    names = zone_names()
+    groups = [(region, [(name, label(name)) for name in sorted(names)
+                        if name.split('/', 1)[0] == region])
+              for region in ZONE_REGIONS]
+    groups = [(region, zones) for region, zones in groups if zones]
+    if 'UTC' in names:
+        groups.append(('UTC', [('UTC', 'UTC')]))
+    listed = {name for _, zones in groups for name, _ in zones}
+    if chosen and chosen not in listed:
+        groups.insert(0, (chosen.split('/', 1)[0], [(chosen, label(chosen))]))
+    return groups
+
+def apply_timezone():
+    """
+    Make local time - datetime.now(), date.today(), time.localtime() - follow
+    the 'timezone' setting, or the container's TZ while it is empty.
+
+    Done for the whole process, through TZ and time.tzset(), so that no caller
+    has to carry a zone around and the sleep window, the wake-ups, "this day"
+    and the log all agree. A name the zone data does not know is not applied:
+    the C library would silently take it as UTC. Without time.tzset() (Windows)
+    nothing changes, as TZ there is read in another format.
+    """
+    if not hasattr(time, 'tzset'):
+        return
+    wanted = current['immich'].get('timezone') or ''
+    if wanted and wanted not in zone_names():
+        print(f"Unknown time zone '{wanted}': staying on {os.environ.get('TZ') or container_zone()}")
+        return
+    target = wanted or CONTAINER_TZ
+    if os.environ.get('TZ', '') == target:
+        return
+    if target:
+        os.environ['TZ'] = target
+    else:
+        os.environ.pop('TZ', None)
+    time.tzset()
+    print(f"Time zone: {target or container_zone()}, local time now "
+          f"{datetime.now().strftime('%Y-%m-%d %H:%M')}")
+
 def apply(new_config):
     """
     Adopt new settings, in place, so every module that read this dict sees them.
@@ -91,6 +187,7 @@ def apply(new_config):
     for section in DEFAULT_CONFIG:
         incoming = (new_config or {}).get(section) or {}
         current[section].update(incoming)
+    apply_timezone()
 
     settings = current['immich']
     print("Configuration updated: URL = {url}, Album = {album}, angle = {rotation}, "

@@ -18,11 +18,13 @@ import random
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import uuid
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlparse
+from zoneinfo import ZoneInfo
 
 # Before the server's modules are imported: they read both at import
 _TMP = tempfile.mkdtemp(prefix='epf-sources-test-')
@@ -466,6 +468,49 @@ class AgainstFakeImmich(unittest.TestCase):
         self.assertEqual(config.immich()['sources'][0]['people'], [P2])
         self.assertEqual((config.immich()['mix'], config.immich()['exclude_people']), ('pool', [P3]))
         self.assertEqual(self.saved[-1]['immich']['sources'][0]['id'], 'p')
+
+    @unittest.skipUnless(hasattr(time, 'tzset') and config.zone_names(), 'needs time.tzset() and zone data')
+    def test_time_zone_setting(self):
+        def restore(battery=dict(state.battery)):
+            config.current['immich']['timezone'] = ''
+            config.apply_timezone()
+            state.battery.update(battery)
+        self.addCleanup(restore)
+
+        flat = app._flat_settings()
+        for wrong in ('Mars/Olympus', 'localtime', 'UTC+8'):
+            self.assertEqual(self.client.post('/setting', json=dict(flat, timezone=wrong)).status_code, 400, wrong)
+        self.assertEqual(os.environ.get('TZ', ''), config.CONTAINER_TZ)
+
+        # A zone some hours away from the one the tests run in
+        here = datetime.now().astimezone().utcoffset()
+        zone = next(name for name in ('Pacific/Kiritimati', 'Pacific/Pago_Pago')
+                    if datetime.now(ZoneInfo(name)).utcoffset() != here)
+        # The frame checked in five minutes ago, as recorded in the old zone
+        state.battery['updated'] = time.time() - 600
+        state.last_photo.update({'asset_id': LIBRARY[0]['id'],
+                                 'shown_at': datetime.now().astimezone() - timedelta(minutes=5)})
+
+        response = self.client.post('/setting', json=dict(flat, timezone=zone))
+        self.assertEqual(response.status_code, 200, response.get_data())
+        self.assertEqual(self.saved[-1]['immich']['timezone'], zone)
+        self.assertEqual(os.environ['TZ'], zone)
+        # /sleep, the wake-ups and "this day" all count in local time, which is now the zone's
+        before = datetime.now(ZoneInfo(zone)).strftime('%Y-%m-%d %H:%M')
+        reported = self.client.get('/sleep').get_json()['current_time'][:16]
+        after = datetime.now(ZoneInfo(zone)).strftime('%Y-%m-%d %H:%M')
+        self.assertIn(reported, (before, after))
+        self.assertEqual(date.today(), datetime.now(ZoneInfo(zone)).date())
+        # The check-in is still five minutes ago, not five minutes plus the hours between the zones
+        self.assertEqual(self.client.get('/status').get_json()['frame']['minutes_ago'], 5)
+        page = self.client.get('/setting').get_data(as_text=True)
+        self.assertIn(f'<option value="{zone}" selected>', page)
+        self.assertIn(f'data-container-zone="{config.container_zone()}"', page)
+
+        response = self.client.post('/setting', json=dict(flat, timezone=''))
+        self.assertEqual(response.status_code, 200, response.get_data())
+        self.assertEqual(os.environ.get('TZ', ''), config.CONTAINER_TZ)
+        self.assertEqual(datetime.now().astimezone().utcoffset(), here)
 
     def test_thumbnails_only_for_what_the_server_picked(self):
         self.assertEqual(self.client.get(f'/sources/thumbnail/{LIBRARY[0]["id"]}').status_code, 404)

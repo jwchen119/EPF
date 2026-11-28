@@ -72,7 +72,7 @@ cp .env.example .env        # then put your Immich API key in it
 docker compose up -d
 ```
 
-The settings page is then at `http://<host>:15001/`. The compose file bind-mounts `./config` and `./photos` so the settings, the shown-photo history, the event log and the notification credentials survive `docker compose pull` and a container rebuild. It also sets `TZ`, which matters: quiet hours and the wake-up schedule are evaluated in local time.
+The settings page is then at `http://<host>:15001/`. The compose file bind-mounts `./config` and `./photos` so the settings, the shown-photo history, the event log and the notification credentials survive `docker compose pull` and a container rebuild. It also sets `TZ`, which matters: quiet hours and the wake-up schedule are evaluated in local time. A zone chosen on the settings page (Power & Alerts → Time Zone) takes its place without recreating the container.
 
 The container runs on the host's network (`network_mode: host`) so that the server can announce itself on the LAN over mDNS, as `_epf._tcp`: the mechanism ESPHome devices use to be found by Home Assistant. Frame firmware that supports it finds the server without its address being typed in; with older firmware, or when the announcement cannot reach the frame (a guest network, client isolation, another subnet), enter the server URL in the captive portal as before. Host networking is Linux only. On Docker Desktop for Windows or macOS, replace `network_mode: host` and the `EPF_PORT` environment entry with `ports: ["15001:5000"]` and enter the URL by hand.
 
@@ -86,7 +86,7 @@ Everything else is configured from the settings page; there is no config file to
 | `EPF_PORT` | `15001` with Compose, otherwise `auto` | Port the server listens on: the settings page, and the port in the frame's server URL. `auto` takes 5000, or the first free port from 15001 when 5000 is taken, as by the DSM web interface on a Synology with host networking; the log names the port. |
 | `EPF_DISCOVERY` | `on` | `off` stops the server announcing itself on the LAN. |
 | `EPF_ADVERTISE_ADDRESS` | the address of the default route | Address to announce instead, on a host with several networks. |
-| `TZ` | `Asia/Taipei` with Compose, otherwise `Etc/UTC` | Local timezone. Left at UTC, the quiet hours shift by the UTC offset. |
+| `TZ` | `Asia/Taipei` with Compose, otherwise `Etc/UTC` | Local timezone, used until one is chosen on the settings page (Power & Alerts → Time Zone). Left at UTC with none chosen, the quiet hours shift by the UTC offset. |
 | `IMMICH_PHOTO_DEST` | `/photos` | Where `tracking.txt`, `history.json` and `events.jsonl` are kept. No photos are written to disk. |
 
 ### The Immich API key

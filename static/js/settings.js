@@ -932,6 +932,53 @@ function renderDay() {
     }
     strip.setAttribute('aria-label', t('day.label'));
     document.getElementById('daySummary').textContent = tf('day.summary', { n: count });
+    // The hours above are the chosen zone's
+    renderTimezone();
+}
+
+/*
+ * The time zone the sleep window and wake-ups are counted in. The empty
+ * choice follows the container's TZ, named in its label; the hint gives the
+ * time there now, and a button offers the zone this browser is in.
+ */
+function renderTimezone() {
+    const select = document.getElementById('timezone');
+    const containerZone = select.dataset.containerZone || 'UTC';
+    document.getElementById('timezoneContainer').textContent = tf('tz.container', { zone: containerZone });
+
+    const zone = select.value || containerZone;
+    let now = '';
+    try {
+        now = new Intl.DateTimeFormat(currentLang, {
+            timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+        }).format(new Date());
+    } catch (error) {
+        // A TZ the browser does not know, such as a POSIX rule
+    }
+    document.getElementById('timezoneHint').textContent =
+        now ? tf('hint.timezoneNow', { time: now }) : t('hint.timezone');
+
+    let device = '';
+    try {
+        device = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    } catch (error) {
+        // No zone to offer
+    }
+    const button = document.getElementById('timezoneDevice');
+    const offered = device && device !== zone
+        && Array.prototype.some.call(select.options, option => option.value === device);
+    button.hidden = !offered;
+    if (offered) {
+        button.dataset.zone = device;
+        button.textContent = tf('tz.useDevice', { zone: device.replace(/_/g, ' ') });
+    }
+}
+
+function useDeviceTimezone() {
+    const select = document.getElementById('timezone');
+    select.value = document.getElementById('timezoneDevice').dataset.zone;
+    // As if chosen by hand: the save bar and the hints follow
+    select.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
 /*
@@ -1299,6 +1346,10 @@ document.addEventListener('DOMContentLoaded', () => {
         window.scrollTo(0, 0);
     });
     window.addEventListener('resize', measureHeader);
+
+    document.getElementById('timezoneDevice').addEventListener('click', useDeviceTimezone);
+    // The time there now, kept current while the page stays open
+    setInterval(renderTimezone, 30 * 1000);
 
     // Anything typed, ticked or chosen may change what is saved
     const form = document.getElementById('settingsForm');

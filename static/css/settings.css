@@ -457,6 +457,11 @@ label {
     margin-top: 0.5rem;
 }
 
+/* An offer under a field's hint, such as the time zone this device is in */
+.hint + .reset-btn.small {
+    margin-top: 0.55rem;
+}
+
 /* ---------- inputs ---------- */
 
 input[type="text"],

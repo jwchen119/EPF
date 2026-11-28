@@ -1,7 +1,7 @@
 """
 Server-side pieces of the e-paper photo frame.
 
-  config    the defaults, the live settings, and the config.yaml watcher
+  config    the defaults, the live settings, the config.yaml watcher, the time zone
   state     in-memory runtime state shared between requests
   eventlog  the rolling record of check-ins and changes
   tracking  which photos have already been shown, overall and per source

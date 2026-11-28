@@ -72,7 +72,7 @@ cp .env.example .env        # 然後把你的 Immich API 金鑰填進去
 docker compose up -d
 ```
 
-設定頁在 `http://<主機>:15001/`。compose 檔把 `./config` 與 `./photos` 掛載進容器，所以設定、已顯示照片的紀錄、事件記錄與通知憑證都能在 `docker compose pull` 與重建容器後保留。它也設定了 `TZ`，這很重要：安靜時段與喚醒排程都以本地時間計算。
+設定頁在 `http://<主機>:15001/`。compose 檔把 `./config` 與 `./photos` 掛載進容器，所以設定、已顯示照片的紀錄、事件記錄與通知憑證都能在 `docker compose pull` 與重建容器後保留。它也設定了 `TZ`，這很重要：安靜時段與喚醒排程都以本地時間計算。在設定頁選定的時區（電源與通知 → 時區）會取代它，不必重建容器。
 
 容器使用主機的網路（`network_mode: host`），讓伺服器能以 mDNS 在區網上宣告自己（服務類型 `_epf._tcp`），也就是 ESPHome 裝置讓 Home Assistant 找到的同一種機制。支援這項功能的相框韌體不必輸入位址就能找到伺服器；韌體較舊，或宣告到不了相框時（訪客網路、AP 隔離、不同子網路），照舊在設定入口輸入伺服器網址即可。主機網路模式只支援 Linux。在 Windows 或 macOS 的 Docker Desktop 上，請把 `network_mode: host` 與環境變數 `EPF_PORT` 換成 `ports: ["15001:5000"]`，並手動輸入網址。
 
@@ -86,7 +86,7 @@ docker compose up -d
 | `EPF_PORT` | 使用 Compose 時 `15001`，否則 `auto` | 伺服器監聽的埠：設定頁使用，也是相框伺服器網址中的埠。`auto` 會使用 5000；5000 已被占用時（例如 Synology 以主機網路執行時 DSM 網頁介面占用了它），改用 15001 起第一個空閒的埠，日誌會寫出實際使用的埠。 |
 | `EPF_DISCOVERY` | `on` | 設為 `off` 時伺服器不在區網上宣告自己。 |
 | `EPF_ADVERTISE_ADDRESS` | 預設路由所用的位址 | 改為宣告這個位址，適用於有多個網路的主機。 |
-| `TZ` | 使用 Compose 時 `Asia/Taipei`，否則 `Etc/UTC` | 本地時區。維持 UTC 時，安靜時段會偏移一個時差。 |
+| `TZ` | 使用 Compose 時 `Asia/Taipei`，否則 `Etc/UTC` | 本地時區，在設定頁選定時區（電源與通知 → 時區）之前使用。兩者都維持 UTC 時，安靜時段會偏移一個時差。 |
 | `IMMICH_PHOTO_DEST` | `/photos` | 存放 `tracking.txt`、`history.json` 與 `events.jsonl` 的位置。不會有照片寫入磁碟。 |
 
 ### Immich API 金鑰
