@@ -487,6 +487,77 @@ class AgainstFakeImmich(unittest.TestCase):
         response = self.client.get('/download')
         self.assertIn(f'/albums/{FAMILY}/photos/', response.headers['X-Photo-Url'])
 
+    def swaps(self, count):
+        return [self.client.post('/next').get_json()['asset_id'] for _ in range(count)]
+
+    def test_swap_moves_on(self):
+        # The swap button passes over the photo it replaces, in either order and
+        # either mode. Newest first used to hand back the same photo every time,
+        # so the page only flipped between the sources' newest photos.
+        memories, album = _source('memories', 'm', weight=3), _source('album', 'a', albums=[FAMILY])
+        for version in ((3, 3, 5), (3, 1, 4)):
+            FakeImmich.version = version
+            immich.capabilities(refresh=True)
+            for order in ('newest', 'random'):
+                state.clear_next_photo()
+                self.use(memories, album, image_order=order)
+                first = self.client.get('/next').get_json()['asset_id']
+                swapped = self.swaps(8)
+                self.assertEqual(len({first, *swapped}), 9, (version, order))
+                self.assertEqual(state.next_photo['passed'], [first] + swapped[:-1])
+        # Passed over, not shown: nothing is in any history
+        self.assertEqual(tracking.shown_ids(), set())
+        for source in (memories, album):
+            self.assertEqual(tracking.source_shown(sources.history_key(source)), set())
+        # Once the frame has taken a photo, nothing is passed over any more
+        handed = state.next_photo['asset']['id']
+        self.assertEqual(self.client.get('/download', headers={'batteryCap': '3900'}).status_code, 200)
+        self.assertEqual(state.next_photo['passed'], [])
+        self.assertEqual(tracking.shown_ids(), {handed})
+
+    def test_swap_through_a_small_source(self):
+        # More swaps than photos: each unshown photo once, newest first, then
+        # round again without failing, never the one just swapped away, and
+        # with the history left as it was
+        kyoto = _source('place', 'k', countries=[], cities=['Kyoto'])
+        self.use(kyoto, image_order='newest')
+        ordered = [a['id'] for a in sorted((BY_ID[i] for i in self.expected(sources.source_filter(kyoto, config.immich()))),
+                                           key=lambda a: a['takenAt'], reverse=True)]
+        key = sources.history_key(kyoto)
+        tracking.mark_source_shown(key, ordered[0])
+        seen = self.swaps(2 * len(ordered))
+        self.assertEqual(seen[:len(ordered) - 1], ordered[1:])
+        self.assertTrue(all(a != b for a, b in zip(seen, seen[1:])))
+        self.assertEqual(tracking.source_shown(key), {ordered[0]})
+        # One source with all its photos swapped away gives way to another
+        state.clear_next_photo()
+        album = _source('album', 'a', albums=[FAMILY], weight=1)
+        self.use(_source('place', 'k', countries=[], cities=['Kyoto'], weight=3), album)
+        seen = self.swaps(len(ordered) + 4)
+        self.assertEqual(len(set(seen)), len(seen))
+        self.assertTrue(any(BY_ID[i]['city'] != 'Kyoto' for i in seen))
+
+    def test_swap_does_not_wait_for_a_render(self):
+        # A render takes seconds; a swap during one answers at once, and the
+        # render under way is not kept for a photo no longer next
+        self.use(_source('album', 'a', albums=[FAMILY]))
+        first = self.client.get('/next').get_json()['asset_id']
+        with app._render_lock:
+            started = time.monotonic()
+            swapped = self.client.post('/next').get_json()['asset_id']
+            self.assertLess(time.monotonic() - started, 5)
+            self.assertNotEqual(swapped, first)
+            # A preparation asked for meanwhile finds the render under way and
+            # leaves the work to it
+            app._prepare_wanted.set()
+            app.prepare_next_photo()
+            self.assertIsNone(state.next_photo['rendered'])
+            self.assertTrue(app._prepare_wanted.is_set())
+        # ... which, once its render is done, goes round again for the new photo
+        app.prepare_next_photo()
+        self.assertEqual(state.next_photo['rendered']['asset_id'], swapped)
+        self.assertFalse(app._prepare_wanted.is_set())
+
     def test_settings_are_checked_and_saved(self):
         flat = app._flat_settings()
         bad = dict(flat, sources=[_source('album', 'a', albums=['not-an-id'])])

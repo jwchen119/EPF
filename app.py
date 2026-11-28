@@ -469,14 +469,17 @@ def preview_next():
 def upcoming_photo():
     """
     What the frame will show next. GET chooses one only if none is remembered;
-    POST always picks again, which is what the "swap" button uses.
+    POST always picks again, which is what the "swap" button uses: the photo
+    it replaces is passed over until the frame has taken one.
     """
     try:
-        # Wait for a preparation already under way rather than choosing a second
-        # photo in parallel and overwriting the one it is rendering
-        with _prepare_lock:
+        # One choice at a time, but never waiting for a render: that takes
+        # seconds, and a swap during it only makes its result stale
+        with _choose_lock:
             needs_choice = (request.method == 'POST' or not state.next_photo['asset']
                             or state.next_photo['signature'] != sources.signature())
+            if request.method == 'POST':
+                state.pass_over()
             if needs_choice:
                 sources.choose_next()
         if needs_choice:
@@ -931,32 +934,34 @@ def render_asset(selected, dither_mode='classic'):
     lap('pack_ms')
     return c_code, timing, fallback
 
-_prepare_lock = threading.Lock()
+# Choosing the next photo (quick) is done under _choose_lock, rendering it
+# (seconds) under _render_lock, so a swap never waits for a render. A render
+# is kept only if the photo and the settings are still the ones it used.
+_choose_lock = threading.Lock()
+_render_lock = threading.Lock()
+# Set by start_preparing(). A thread that finds a render under way leaves the
+# work to the thread rendering, which looks at this again once it is done.
+_prepare_wanted = threading.Event()
 
-def prepare_next_photo():
-    """
-    Choose the next photo if none is remembered, then render it, so /download
-    can answer from memory. Listing a large album takes around ten seconds and
-    rendering one or two more, and the frame otherwise spends all of it awake
-    with the radio on. Runs on a thread and never raises; one run at a time.
-    """
-    if not _prepare_lock.acquire(blocking=False):
-        return
-    try:
-        # A swap or a settings change while rendering makes the result stale,
-        # so go round again rather than leave nothing prepared.
-        for _ in range(3):
-            if not sources.configured():
-                return
+def _prepare_round():
+    # A settings change while rendering makes the result stale, so go round
+    # again rather than leave nothing prepared
+    for _ in range(3):
+        if not sources.configured():
+            return
+        with _choose_lock:
             if not state.next_photo['asset'] or state.next_photo['signature'] != sources.signature():
                 sources.choose_next()
             asset = state.next_photo['asset']
             if not asset or state.next_photo['rendered']:
                 return
 
-            settings_used = render_settings()
-            c_code, timing, fallback = render_asset(asset, settings_used['dither'])
-            if state.next_photo['asset'] is asset and settings_used == render_settings():
+        settings_used = render_settings()
+        c_code, timing, fallback = render_asset(asset, settings_used['dither'])
+        with _choose_lock:
+            if state.next_photo['asset'] is not asset:
+                return  # swapped meanwhile: the swap asked for another round
+            if settings_used == render_settings():
                 state.next_photo['rendered'] = {
                     'asset_id': asset['id'],
                     'c_code': c_code.getvalue(),
@@ -967,13 +972,28 @@ def prepare_next_photo():
                 total = sum(value for key, value in timing.items() if key.endswith('_ms'))
                 print(f"Prepared next photo {asset['id']} in {total} ms")
                 return
-    except Exception as error:
-        # Only a convenience: the next /download renders on the spot instead
-        print(f"Could not prepare the next photo: {error}")
-    finally:
-        _prepare_lock.release()
+
+def prepare_next_photo():
+    """
+    Choose the next photo if none is remembered, then render it, so /download
+    can answer from memory. Listing a large album takes around ten seconds and
+    rendering one or two more, and the frame otherwise spends all of it awake
+    with the radio on. Runs on a thread and never raises; one render at a time.
+    """
+    while _prepare_wanted.is_set():
+        if not _render_lock.acquire(blocking=False):
+            return
+        try:
+            _prepare_wanted.clear()
+            _prepare_round()
+        except Exception as error:
+            # Only a convenience: the next /download renders on the spot instead
+            print(f"Could not prepare the next photo: {error}")
+        finally:
+            _render_lock.release()
 
 def start_preparing():
+    _prepare_wanted.set()
     threading.Thread(target=prepare_next_photo, daemon=True).start()
 
 # ------------------------------------------------- the contract with the frame
@@ -1102,15 +1122,15 @@ def process_and_download():
         # Use the photo already chosen for this wake-up when there is one, so the
         # frame gets exactly what the settings page was showing as "next".
         dither_used = next_dither()
-        if not state.next_photo['asset'] or state.next_photo['signature'] != sources.signature():
-            sources.choose_next()
-        choice = dict(state.next_photo)
+        with _choose_lock:
+            if not state.next_photo['asset'] or state.next_photo['signature'] != sources.signature():
+                sources.choose_next()
+            choice = dict(state.next_photo)
+            # Handed over, so it is no longer "next"
+            state.clear_next_photo()
         selected = choice['asset']
         albumid = choice['album_id']
         rendered = choice['rendered']
-
-        # Handed over, so it is no longer "next"
-        state.clear_next_photo()
 
         asset_id = selected['id']
         sources.mark_shown(asset_id, choice['source_key'])

@@ -708,7 +708,11 @@ function renderBadges() {
  * Immich's thumbnails; "On the frame" asks the server for the dithered picture.
  */
 let nextInfo = null;
+let nextRound = 0;
 const overviewUrls = { current: null, next: null };
+// A dithered picture being rendered, and whether it was asked for again meanwhile
+const overviewBusy = { current: false, next: false };
+const overviewAgain = { current: false, next: false };
 
 function currentPhotoFacts() {
     const facts = document.getElementById('currentFacts');
@@ -765,6 +769,13 @@ function showOverviewPhoto(which) {
         image.src = (which === 'current' ? 'preview/original' : 'preview/next') + '?t=' + Date.now();
         return;
     }
+    // One render at a time: each takes seconds, and only the last one asked
+    // for matters. Asked again meanwhile, it renders once more when done.
+    if (overviewBusy[which]) {
+        overviewAgain[which] = true;
+        return;
+    }
+    overviewBusy[which] = true;
     fetch('preview/render', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -779,7 +790,14 @@ function showOverviewPhoto(which) {
             overviewUrls[which] = URL.createObjectURL(blob);
             image.src = overviewUrls[which];
         })
-        .catch(() => showNotification(t('preview.failed')));
+        .catch(() => showNotification(t('preview.failed')))
+        .finally(() => {
+            overviewBusy[which] = false;
+            if (overviewAgain[which]) {
+                overviewAgain[which] = false;
+                showOverviewPhoto(which);
+            }
+        });
 }
 
 function renderNext(info) {
@@ -795,19 +813,34 @@ function renderNext(info) {
 }
 
 function loadNext(method) {
-    fetch('next', { method: method || 'GET', cache: 'no-store' })
+    // Only the answer to the latest request is shown
+    const round = ++nextRound;
+    return fetch('next', { method: method || 'GET', cache: 'no-store' })
         .then(response => response.ok ? response.json() : Promise.reject(new Error(response.status)))
         .then(info => {
+            if (round !== nextRound) {
+                return;
+            }
             renderNext(info);
             if (currentSection() === 'picture') {
                 schedulePreview(0);
             }
         })
-        .catch(() => renderNext(null));
+        .catch(() => {
+            if (round === nextRound) {
+                renderNext(null);
+            }
+        });
 }
 
+// One swap at a time: clicks while one is on its way would only queue up
 function swapNextPhoto() {
-    loadNext('POST');
+    const button = document.getElementById('nextSwap');
+    if (button.disabled) {
+        return;
+    }
+    button.disabled = true;
+    loadNext('POST').finally(() => { button.disabled = false; });
 }
 
 /*

@@ -238,11 +238,12 @@ def taken_at_text(asset):
     text = str(raw)
     return text[:16].replace('T', ' ') if len(text) >= 16 else text
 
-def select_asset(assets):
+def select_asset(assets, passed=()):
     """
     Choose which asset to show next, honouring image_order and the history in
     tracking.txt. The history is reset when the album runs out, or when a newer
-    photo turns up while ordering by date.
+    photo turns up while ordering by date. Photos in passed (swapped away) are
+    chosen only when nothing else is left.
     """
     order = config.immich()['image_order']
     shown = tracking.shown_ids()
@@ -260,18 +261,24 @@ def select_asset(assets):
             # than indexing an empty list, which used to 500 the device
             tracking.reset(reason='album_exhausted')
             remaining = sorted(assets, key=_taken_at, reverse=True)
-        return remaining[0]
+        return _not_passed(remaining, passed)[0]
 
     remaining = [a for a in assets if a['id'] not in shown]
     if not remaining:
         tracking.reset(reason='album_exhausted')
         remaining = assets
-    return random.choice(remaining)
+    return random.choice(_not_passed(remaining, passed))
 
-def refresh_next_photo():
+def _not_passed(assets, passed):
+    """ The assets not swapped away; failing that, all but the last swapped away; failing that, all """
+    passed = list(passed)
+    return ([a for a in assets if a['id'] not in passed]
+            or [a for a in assets if a['id'] not in passed[-1:]] or assets)
+
+def refresh_next_photo(passed=()):
     """ Choose and remember the photo the frame will get next. Raises ImmichError. """
     albumid = resolve_album_id()
-    asset = select_asset(list_album_assets(albumid))
+    asset = select_asset(list_album_assets(albumid), passed)
     state.next_photo.update({'asset': asset, 'album': album_name(),
                              'album_id': albumid, 'chosen_at': datetime.now(),
                              'rendered': None})

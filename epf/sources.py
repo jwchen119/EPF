@@ -434,7 +434,12 @@ def _list_all(search_filter):
         if not cursor or len(items) >= LIST_LIMIT:
             return items
 
-def _pick_random(source, search_filter, key):
+# Both pickers take the photos swapped away (passed) and never return one of
+# them; when nothing else is left they return None and start nothing over,
+# because another source may still have a photo. choose() then asks again
+# with fewer passed, and finally with none.
+
+def _pick_random(source, search_filter, key, passed=frozenset()):
     shown = tracking.source_shown(key)
     recent = tracking.recent()
     for _ in range(2):
@@ -442,45 +447,49 @@ def _pick_random(source, search_filter, key):
         if not batch:
             return None
         # Not shown by this source, and preferably not lately by any other
-        pick = next((asset for asset in batch
-                     if asset['id'] not in shown and asset['id'] not in recent), None)
+        pick = next((asset for asset in batch if asset['id'] not in shown
+                     and asset['id'] not in recent and asset['id'] not in passed), None)
         if pick:
             return pick
     # Little of the source is left unshown: list it and choose from what remains
     everything = _list_all(search_filter)
     if not everything:
         return None
-    remaining = [asset for asset in everything if asset['id'] not in shown]
+    remaining = [asset for asset in everything if asset['id'] not in shown and asset['id'] not in passed]
     if not remaining:
+        if passed:
+            return None
         tracking.reset_source(key, reason='source_exhausted', source=describe(source))
         remaining = everything
     return random.choice([asset for asset in remaining if asset['id'] not in recent] or remaining)
 
-def _pick_newest(source, search_filter, key):
+def _pick_newest(source, search_filter, key, passed=frozenset()):
     shown = tracking.source_shown(key)
     cursor, newest = None, None
     for _ in range(LIST_LIMIT // 250):
         page, cursor = immich.search_assets(search_filter, size=250, cursor=cursor, newest_first=True)
         if newest is None and page:
             newest = page[0]
-            if shown and newest['id'] not in shown:
+            if shown and newest['id'] not in shown and newest['id'] not in passed:
                 # A photo newer than everything shown: start over from it, as
                 # album mode does
                 tracking.reset_source(key, reason='newer_photo', source=describe(source))
                 return newest
         for asset in page:
-            if asset['id'] not in shown:
+            if asset['id'] not in shown and asset['id'] not in passed:
                 return asset
         if not cursor:
             break
-    if newest is None:
+    if newest is None or passed:
         return None
     tracking.reset_source(key, reason='source_exhausted', source=describe(source))
     return newest
 
-def choose(settings=None):
+def choose(settings=None, passed=()):
     """
-    The next photo and the source it came from, as (asset, source). Raises
+    The next photo and the source it came from, as (asset, source). Photos in
+    passed (swapped away, oldest first) are chosen only when no source has
+    another, and the last of them only when nothing else is left. Raises
     immich.ImmichError when no enabled source has a photo to show.
     """
     settings = settings or config.immich()
@@ -498,15 +507,21 @@ def choose(settings=None):
         weights = [source['weight'] * (ON_THIS_DAY_BOOST if boost and source['type'] == 'on_this_day' else 1)
                    for source, _ in live]
 
-    newest = settings.get('image_order') == 'newest'
-    for source in _weighted_order([source for source, _ in live], weights):
-        search_filter = source_filter(source, settings)
-        if search_filter is None:
-            continue
-        key = history_key(source)
-        asset = (_pick_newest if newest else _pick_random)(source, search_filter, key)
-        if asset:
-            return asset, source
+    pick = _pick_newest if settings.get('image_order') == 'newest' else _pick_random
+    order = _weighted_order([source for source, _ in live], weights)
+    passed = list(passed)
+    rounds = []
+    for avoid in (frozenset(passed), frozenset(passed[-1:]), frozenset()):
+        if avoid not in rounds:
+            rounds.append(avoid)
+    for avoid in rounds:
+        for source in order:
+            search_filter = source_filter(source, settings)
+            if search_filter is None:
+                continue
+            asset = pick(source, search_filter, history_key(source), avoid)
+            if asset:
+                return asset, source
     raise immich.ImmichError("None of the photo sources has any photos", 404)
 
 # ------------------------------------------------------ both modes, for app.py
@@ -537,19 +552,24 @@ def signature(settings=None):
 def choose_next():
     """
     Choose the frame's next photo and remember it in state.next_photo:
-    from the photo sources on Immich 3.2 or later, from the album otherwise.
+    from the photo sources on Immich 3.2 or later, from the album otherwise,
+    passing over the photos swapped away since the frame took one.
     Raises immich.ImmichError.
     """
     settings = config.immich()
     under = signature(settings)
+    passed = list(state.next_photo['passed'])
     if immich.sources_mode():
-        asset, source = choose(settings)
+        asset, source = choose(settings, passed)
         state.next_photo.update({'asset': asset, 'album': None, 'album_id': None,
                                  'source': describe(source), 'source_key': history_key(source),
                                  'signature': under, 'chosen_at': datetime.now(), 'rendered': None})
-        return asset
-    asset = immich.refresh_next_photo()
-    state.next_photo.update({'source': None, 'source_key': None, 'signature': under})
+    else:
+        asset = immich.refresh_next_photo(passed)
+        state.next_photo.update({'source': None, 'source_key': None, 'signature': under})
+    if asset['id'] in passed:
+        # Every photo had been swapped away: pass over them afresh from here
+        state.next_photo['passed'] = []
     return asset
 
 def mark_shown(asset_id, source_key):
