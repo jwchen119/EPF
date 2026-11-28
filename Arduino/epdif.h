@@ -30,11 +30,21 @@
 
 #include <arduino.h>
 
-// Pin definition
+// Pin definition: the FireBeetle 2 ESP32-C6's, unless the build gives another
+// board's (-DBUSY_PIN=... in platformio.ini). SCLK and DIN are the board's
+// default SPI pins.
+#ifndef BUSY_PIN
 #define BUSY_PIN 18
+#endif
+#ifndef RST_PIN
 #define RST_PIN 14
+#endif
+#ifndef DC_PIN
 #define DC_PIN 8
+#endif
+#ifndef CS_PIN
 #define CS_PIN 1
+#endif
 
 class EpdIf
 {

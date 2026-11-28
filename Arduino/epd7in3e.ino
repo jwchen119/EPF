@@ -22,7 +22,7 @@
 #include "improv_serial.h"
 
 /* Pin Layout Description - P1
-E-PAPER DRIVER BOARD  <>  FireBeetle ESP32-C6
+E-PAPER DRIVER BOARD  <>  FireBeetle ESP32-C6    (Seeed XIAO ESP32-C6: see platformio.ini)
 BUSY                  <>  18  // E-paper busy signal input
 RST                   <>  14  // E-paper reset control
 DC                    <>  8   // Data/Command control
@@ -354,8 +354,10 @@ private:
       // default interval rather than losing a day.
       preferences.putUChar(PREFERENCES_CONNECT_API_RETRY_COUNT, 0);
       // A server found on the network is kept once it has delivered a photo
+#ifndef SERVER_URL_OVERRIDE
       if (preferences.getString("SERVER_BASE_URL") != url)
         preferences.putString("SERVER_BASE_URL", url);
+#endif
       showStreamedImage();
       // The server counted the sleep from its answer, which came before the
       // refresh, so the time the refresh took is already spent
@@ -597,15 +599,17 @@ public:
     // Serial.begin() moved to the top of setup() so early diagnostics are not dropped
     delay(50);
 
+#if NFC_ENABLED
     // Release RTC GPIO hold from previous deep sleep so we can re-control pins
     rtc_gpio_hold_dis(static_cast<gpio_num_t>(NFC_POWER_PIN));
+#endif
 
     pinMode(CONFIG_PIN, INPUT_PULLUP);
 
     // Initialize NFC first and write placeholder to prevent stale URL reads
     if (!nfcWriter.begin())
     {
-      Serial.println(F("NFC init failed, NFC writes will be skipped"));
+      Serial.println(F(NFC_ENABLED ? "NFC init failed, NFC writes will be skipped" : "NFC: not built in"));
     }
     else
     {
@@ -716,6 +720,12 @@ public:
   // replaced: finding it again would not help. Returns only on failure.
   void fetchPhoto()
   {
+#ifdef SERVER_URL_OVERRIDE
+    // Bench build: always this server (tools/serve.py), and the saved address
+    // is left alone
+    downloadImage(SERVER_URL_OVERRIDE);
+    return;
+#endif
     String saved = preferences.getString("SERVER_BASE_URL");
     if (saved.length())
     {
@@ -882,8 +892,13 @@ public:
     Serial.print("BAT millivolts value = ");
     Serial.print(batteryMv);
     Serial.println("mV");
+    if (batteryMv < BATTERY_ABSENT_MV)
+    {
+      Serial.println(F("No battery fitted (reading under 1 V), running from USB"));
+      return true;
+    }
     // Return false if battery voltage is below 3.05V
-    return batteryMv >= 3050;
+    return batteryMv >= BATTERY_LOW_MV;
   }
 
   // Shown instead of a blank panel when the battery is too low to carry on

@@ -23,7 +23,8 @@ tests/
 **/__pycache__/
 **/*.py[cod]
 
-# Firmware, enclosure and the web installer: never read by the server
+# Firmware, enclosure, the web installer and the bench tools: never read by the server
 Arduino/
+tools/
 CAD/
 docs/

@@ -24,7 +24,9 @@
 #define MAX_RETRIES 5U      // Maximum number of retry attempts
 
 // GPIO Configuration
+#ifndef CONFIG_PIN
 #define CONFIG_PIN 2U          // Configuration mode trigger pin
+#endif
 #define BUTTON_DEBOUNCE 100U   // Button debounce time in ms
 #define BUTTON_HOLD_TIME 3000U // Button hold time in ms
 
@@ -61,7 +63,11 @@
 #define ERROR_SLEEP_TIME 21600U        // 6 hours
 
 // Wake up source configuration
+// Must be one of the low-power GPIOs (0-7 on the ESP32-C6), the only ones
+// that can wake the chip from deep sleep
+#ifndef WAKEUP_PIN
 #define WAKEUP_PIN GPIO_NUM_2                 // GPIO 2 for wake up
+#endif
 #define WAKEUP_LEVEL ESP_GPIO_WAKEUP_GPIO_LOW // Wake up on low level
 
 // Buffer configuration
@@ -83,7 +89,18 @@
 
 #define CONFIG_TIMEOUT 300000 // 5 minute
 
-// NFC Configuration (ST25DV)
+// Battery. A reading below BATTERY_ABSENT_MV is no cell at all (a lithium
+// cell's protection cuts out near 2.5 V): the frame is on USB with nothing on
+// the battery input, and is not put to sleep as "empty".
+#define BATTERY_LOW_MV 3050
+#define BATTERY_ABSENT_MV 1000
+
+// NFC Configuration (ST25DV). Build with -DNFC_ENABLED=0 for a frame without
+// the tag: its pins are then never touched, so they are free for other uses
+// (on the XIAO ESP32-C6, GPIO 19 is the display's clock).
+#ifndef NFC_ENABLED
+#define NFC_ENABLED 1
+#endif
 #define NFC_SDA_PIN 19
 #define NFC_SCL_PIN 20
 #define NFC_POWER_PIN 4              // GPIO to directly power NFC module VCC

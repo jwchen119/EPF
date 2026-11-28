@@ -5,6 +5,9 @@ NfcWriter::NfcWriter() : st25dv(-1, -1, &Wire), initialized(false) {}
 
 bool NfcWriter::begin()
 {
+#if !NFC_ENABLED
+  return false;
+#endif
   // Power on the NFC module (GPIO4 directly supplies ST25DV VCC)
   pinMode(NFC_POWER_PIN, OUTPUT);
   digitalWrite(NFC_POWER_PIN, HIGH);
@@ -100,6 +103,9 @@ bool NfcWriter::writePhotoUri(const String &fullUrl)
 
 void NfcWriter::powerOff()
 {
+#if !NFC_ENABLED
+  return;
+#endif
   // End I2C communication before cutting power
   Wire.end();
 
