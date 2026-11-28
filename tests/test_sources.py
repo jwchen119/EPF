@@ -55,6 +55,7 @@ def _id(number):
 TODAY = date.today()
 P1, P2, P3 = _id(1), _id(2), _id(3)
 FAMILY, HIDDEN = _id(11), _id(12)
+COPIES = _id(21)
 LOCAL = datetime.now().astimezone().tzinfo
 
 
@@ -84,7 +85,12 @@ def _library():
             'personIds': people, 'albumIds': albums, 'tagIds': [],
             'make': None if n % 7 == 0 else 'Camera', 'country': 'Japan' if n % 4 == 0 else 'Taiwan',
             'city': 'Kyoto' if n % 8 == 0 else 'Taipei', 'visibility': 'archive' if n % 15 == 14 else 'timeline',
+            'duplicateId': None,
         })
+    # 27 is a copy of 15, as Immich finds them: taken at the same moment, one
+    # duplicate group
+    assets[27]['takenAt'] = assets[15]['takenAt']
+    assets[15]['duplicateId'] = assets[27]['duplicateId'] = COPIES
     return assets
 
 
@@ -129,7 +135,7 @@ def _matches(asset, search_filter):
 
 def _dto(asset):
     return {'id': asset['id'], 'type': asset['type'], 'originalPath': f"/photos/{asset['id']}.jpg",
-            'exifInfo': {'dateTimeOriginal': asset['takenAt'].isoformat()}}
+            'exifInfo': {'dateTimeOriginal': asset['takenAt'].isoformat()}, 'duplicateId': asset['duplicateId']}
 
 
 # Today's memories: (year, type, library numbers). 60 is a video, 14 archived,
@@ -504,7 +510,7 @@ class AgainstFakeImmich(unittest.TestCase):
                 first = self.client.get('/next').get_json()['asset_id']
                 swapped = self.swaps(8)
                 self.assertEqual(len({first, *swapped}), 9, (version, order))
-                self.assertEqual(state.next_photo['passed'], [first] + swapped[:-1])
+                self.assertEqual([keys[0] for keys in state.next_photo['passed']], [first] + swapped[:-1])
         # Passed over, not shown: nothing is in any history
         self.assertEqual(tracking.shown_ids(), set())
         for source in (memories, album):
@@ -557,6 +563,28 @@ class AgainstFakeImmich(unittest.TestCase):
         app.prepare_next_photo()
         self.assertEqual(state.next_photo['rendered']['asset_id'], swapped)
         self.assertFalse(app._prepare_wanted.is_set())
+
+    def test_copies_count_as_one_photo(self):
+        # Immich groups copies of a photo (duplicateId). Newest first, a copy,
+        # taken at the same moment, came straight after the photo: a swap
+        # seemed to do nothing, and the frame could show it twice in a row
+        pair = {_id(1015), _id(1027)}
+        year = _source('date_range', 'y', start='2011-01-01', end='2011-12-31')
+        self.use(year, image_order='newest')
+        seen = [self.client.get('/next').get_json()['asset_id']] + self.swaps(3)
+        self.assertEqual(seen[:2], [_id(1057), _id(1043)])
+        self.assertIn(seen[2], pair)
+        self.assertNotIn(seen[3], pair)            # not the copy of the photo just swapped away
+        # On the frame: once one copy has been shown, so has the other
+        state.clear_next_photo()
+        key = sources.history_key(year)
+        tracking.mark_source_shown(key, _id(1057))
+        tracking.mark_source_shown(key, _id(1043))
+        self.assertIn(self.client.get('/next').get_json()['asset_id'], pair)
+        self.assertEqual(self.client.get('/download', headers={'batteryCap': '3900'}).status_code, 200)
+        self.assertIn(COPIES, tracking.recent())
+        # Everything shown, the copy included: start over from the newest
+        self.assertEqual(self.client.get('/next').get_json()['asset_id'], _id(1057))
 
     def test_settings_are_checked_and_saved(self):
         flat = app._flat_settings()

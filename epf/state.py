@@ -43,8 +43,9 @@ next_photo = {
     # chosen again
     'signature': None,
     # Photos swapped away on the settings page since the frame last took one,
-    # oldest first: passed over while there is another to choose. Not marked
-    # as shown, so they come round again.
+    # oldest first, each as immich.photo_keys() names it (its id and duplicate
+    # group): passed over, copies too, while there is another to choose. Not
+    # marked as shown, so they come round again.
     'passed': [],
 }
 # How many swapped-away photos are remembered at most
@@ -79,12 +80,6 @@ def clear_next_photo():
     next_photo.update({'asset': None, 'album': None, 'album_id': None, 'chosen_at': None,
                        'rendered': None, 'source': None, 'source_key': None, 'signature': None,
                        'passed': []})
-
-def pass_over():
-    """ The swap button: the photo chosen as next is passed over from now on """
-    asset = next_photo['asset']
-    if asset and asset['id'] not in next_photo['passed']:
-        next_photo['passed'] = (next_photo['passed'] + [asset['id']])[-PASSED_KEPT:]
 
 def clear_rendered():
     """ The prepared image no longer matches the settings; keep the choice, drop the pixels """

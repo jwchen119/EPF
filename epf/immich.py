@@ -238,23 +238,36 @@ def taken_at_text(asset):
     text = str(raw)
     return text[:16].replace('T', ' ') if len(text) >= 16 else text
 
+def photo_keys(asset):
+    """
+    What a photo is remembered by when choosing: its id and, when Immich has
+    found copies of it, its duplicate group. Shown, recent and swapped-away
+    photos are kept by both, so that a copy counts as the photo itself; ordered
+    newest first, a copy, taken at the same moment, used to come straight after.
+    """
+    return [asset['id']] + ([asset['duplicateId']] if asset.get('duplicateId') else [])
+
+def known(asset, keys):
+    """ Whether a photo, or a copy of it, is among keys (from photo_keys) """
+    return asset['id'] in keys or bool(asset.get('duplicateId')) and asset['duplicateId'] in keys
+
 def select_asset(assets, passed=()):
     """
     Choose which asset to show next, honouring image_order and the history in
     tracking.txt. The history is reset when the album runs out, or when a newer
-    photo turns up while ordering by date. Photos in passed (swapped away) are
-    chosen only when nothing else is left.
+    photo turns up while ordering by date. Photos in passed (swapped away, the
+    photo_keys of each, oldest first) are chosen only when nothing else is left.
     """
     order = config.immich()['image_order']
     shown = tracking.shown_ids()
 
     if order == 'newest':
-        latest_id = max(assets, key=_taken_at)['id']
-        if not shown or latest_id not in shown:
+        latest = max(assets, key=_taken_at)
+        if not shown or not known(latest, shown):
             tracking.reset(reason='newer_photo')
             remaining = sorted(assets, key=_taken_at, reverse=True)
         else:
-            remaining = sorted([a for a in assets if a['id'] not in shown],
+            remaining = sorted([a for a in assets if not known(a, shown)],
                                key=_taken_at, reverse=True)
         if not remaining:
             # Everything has been shown and nothing is newer: begin again rather
@@ -263,7 +276,7 @@ def select_asset(assets, passed=()):
             remaining = sorted(assets, key=_taken_at, reverse=True)
         return _not_passed(remaining, passed)[0]
 
-    remaining = [a for a in assets if a['id'] not in shown]
+    remaining = [a for a in assets if not known(a, shown)]
     if not remaining:
         tracking.reset(reason='album_exhausted')
         remaining = assets
@@ -271,9 +284,10 @@ def select_asset(assets, passed=()):
 
 def _not_passed(assets, passed):
     """ The assets not swapped away; failing that, all but the last swapped away; failing that, all """
-    passed = list(passed)
-    return ([a for a in assets if a['id'] not in passed]
-            or [a for a in assets if a['id'] not in passed[-1:]] or assets)
+    every = {key for keys in passed for key in keys}
+    last = set(passed[-1]) if passed else set()
+    return ([a for a in assets if not known(a, every)]
+            or [a for a in assets if not known(a, last)] or assets)
 
 def refresh_next_photo(passed=()):
     """ Choose and remember the photo the frame will get next. Raises ImmichError. """

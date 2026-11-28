@@ -479,7 +479,7 @@ def upcoming_photo():
             needs_choice = (request.method == 'POST' or not state.next_photo['asset']
                             or state.next_photo['signature'] != sources.signature())
             if request.method == 'POST':
-                state.pass_over()
+                sources.pass_over()
             if needs_choice:
                 sources.choose_next()
         if needs_choice:
@@ -1133,7 +1133,7 @@ def process_and_download():
         rendered = choice['rendered']
 
         asset_id = selected['id']
-        sources.mark_shown(asset_id, choice['source_key'])
+        sources.mark_shown(selected, choice['source_key'])
         lap('select_ms')
 
         # Prepared on a thread after the previous hand-over; good to send

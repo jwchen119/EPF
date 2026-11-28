@@ -125,14 +125,17 @@ def recent():
     with _history_lock:
         return set(_read_history()['recent'])
 
-def mark_source_shown(key, asset_id):
-    """ Record that a source's photo has been sent to the frame """
+def mark_source_shown(key, asset_id, *copies):
+    """
+    Record that a source's photo has been sent to the frame, together with
+    what its copies are known by (immich.photo_keys: the duplicate group)
+    """
+    ids = [asset_id, *copies]
     with _history_lock:
         data = _read_history()
         shown = data['sources'].setdefault(key, [])
-        if asset_id not in shown:
-            shown.append(asset_id)
-        data['recent'] = ([item for item in data['recent'] if item != asset_id] + [asset_id])[-RECENT_KEPT:]
+        shown.extend(item for item in ids if item not in shown)
+        data['recent'] = ([item for item in data['recent'] if item not in ids] + ids)[-RECENT_KEPT:]
         _write_history(data)
 
 def reset_source(key, reason=None, source=None):

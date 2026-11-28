@@ -434,49 +434,52 @@ def _list_all(search_filter):
         if not cursor or len(items) >= LIST_LIMIT:
             return items
 
-# Both pickers take the photos swapped away (passed) and never return one of
-# them; when nothing else is left they return None and start nothing over,
-# because another source may still have a photo. choose() then asks again
-# with fewer passed, and finally with none.
+# Both pickers take the photos swapped away (passed, their photo_keys) and
+# never return one of them or a copy; when nothing else is left they return
+# None and start nothing over, because another source may still have a photo.
+# choose() then asks again with fewer passed, and finally with none. Shown and
+# recent photos are remembered with their copies too (immich.photo_keys).
 
 def _pick_random(source, search_filter, key, passed=frozenset()):
     shown = tracking.source_shown(key)
     recent = tracking.recent()
+    known = immich.known
     for _ in range(2):
         batch = immich.random_assets(search_filter, SAMPLE_SIZE)
         if not batch:
             return None
         # Not shown by this source, and preferably not lately by any other
-        pick = next((asset for asset in batch if asset['id'] not in shown
-                     and asset['id'] not in recent and asset['id'] not in passed), None)
+        pick = next((asset for asset in batch if not known(asset, shown)
+                     and not known(asset, recent) and not known(asset, passed)), None)
         if pick:
             return pick
     # Little of the source is left unshown: list it and choose from what remains
     everything = _list_all(search_filter)
     if not everything:
         return None
-    remaining = [asset for asset in everything if asset['id'] not in shown and asset['id'] not in passed]
+    remaining = [asset for asset in everything if not known(asset, shown) and not known(asset, passed)]
     if not remaining:
         if passed:
             return None
         tracking.reset_source(key, reason='source_exhausted', source=describe(source))
         remaining = everything
-    return random.choice([asset for asset in remaining if asset['id'] not in recent] or remaining)
+    return random.choice([asset for asset in remaining if not known(asset, recent)] or remaining)
 
 def _pick_newest(source, search_filter, key, passed=frozenset()):
     shown = tracking.source_shown(key)
+    known = immich.known
     cursor, newest = None, None
     for _ in range(LIST_LIMIT // 250):
         page, cursor = immich.search_assets(search_filter, size=250, cursor=cursor, newest_first=True)
         if newest is None and page:
             newest = page[0]
-            if shown and newest['id'] not in shown and newest['id'] not in passed:
+            if shown and not known(newest, shown) and not known(newest, passed):
                 # A photo newer than everything shown: start over from it, as
                 # album mode does
                 tracking.reset_source(key, reason='newer_photo', source=describe(source))
                 return newest
         for asset in page:
-            if asset['id'] not in shown and asset['id'] not in passed:
+            if not known(asset, shown) and not known(asset, passed):
                 return asset
         if not cursor:
             break
@@ -488,9 +491,10 @@ def _pick_newest(source, search_filter, key, passed=frozenset()):
 def choose(settings=None, passed=()):
     """
     The next photo and the source it came from, as (asset, source). Photos in
-    passed (swapped away, oldest first) are chosen only when no source has
-    another, and the last of them only when nothing else is left. Raises
-    immich.ImmichError when no enabled source has a photo to show.
+    passed (swapped away: the photo_keys of each, oldest first) and their
+    copies are chosen only when no source has another, and the last of them
+    only when nothing else is left. Raises immich.ImmichError when no enabled
+    source has a photo to show.
     """
     settings = settings or config.immich()
     enabled = [source for source in effective_sources(settings) if source.get('enabled', True)]
@@ -511,7 +515,8 @@ def choose(settings=None, passed=()):
     order = _weighted_order([source for source, _ in live], weights)
     passed = list(passed)
     rounds = []
-    for avoid in (frozenset(passed), frozenset(passed[-1:]), frozenset()):
+    for avoid in (frozenset(key for keys in passed for key in keys),
+                  frozenset(passed[-1] if passed else ()), frozenset()):
         if avoid not in rounds:
             rounds.append(avoid)
     for avoid in rounds:
@@ -558,7 +563,7 @@ def choose_next():
     """
     settings = config.immich()
     under = signature(settings)
-    passed = list(state.next_photo['passed'])
+    passed = [list(keys) for keys in state.next_photo['passed']]
     if immich.sources_mode():
         asset, source = choose(settings, passed)
         state.next_photo.update({'asset': asset, 'album': None, 'album_id': None,
@@ -567,14 +572,25 @@ def choose_next():
     else:
         asset = immich.refresh_next_photo(passed)
         state.next_photo.update({'source': None, 'source_key': None, 'signature': under})
-    if asset['id'] in passed:
+    if immich.known(asset, {key for keys in passed for key in keys}):
         # Every photo had been swapped away: pass over them afresh from here
         state.next_photo['passed'] = []
     return asset
 
-def mark_shown(asset_id, source_key):
-    """ Record a photo handed to the frame, in the history of whatever chose it """
+def pass_over():
+    """ The swap button: the photo chosen as next, and its copies, are passed over from now on """
+    asset = state.next_photo['asset']
+    if not asset:
+        return
+    keys = immich.photo_keys(asset)
+    if keys not in state.next_photo['passed']:
+        state.next_photo['passed'] = (state.next_photo['passed'] + [keys])[-state.PASSED_KEPT:]
+
+def mark_shown(asset, source_key):
+    """ Record a photo handed to the frame, and its copies, in the history of whatever chose it """
+    keys = immich.photo_keys(asset)
     if source_key:
-        tracking.mark_source_shown(source_key, asset_id)
+        tracking.mark_source_shown(source_key, *keys)
     else:
-        tracking.mark_shown(asset_id)
+        for key in keys:
+            tracking.mark_shown(key)
