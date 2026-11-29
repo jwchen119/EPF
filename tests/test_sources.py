@@ -291,6 +291,32 @@ class Validation(unittest.TestCase):
         self.assertEqual(sorted(sources.clean_source(_source('memories', 'm', albums=[FAMILY]))),
                          ['enabled', 'id', 'name', 'type', 'weight'])              # nothing to set
 
+    def test_further_conditions(self):
+        raw = _source('people', 'a', people=[P1, P2], match='all', also=[
+            {'type': 'date_range', 'start': '2020-01-01', 'end': '2020-12-31', 'stray': 1},
+            {'type': 'place', 'cities': ['Kyoto']}])
+        cleaned = sources.clean_source(raw)
+        self.assertEqual(cleaned['also'], [{'type': 'date_range', 'start': '2020-01-01', 'end': '2020-12-31'},
+                                           {'type': 'place', 'countries': [], 'cities': ['Kyoto']}])
+        self.assertNotEqual(sources.history_key(cleaned), sources.history_key(dict(cleaned, also=cleaned['also'][:1])))
+        # A source without any is stored as before, so its history key and
+        # with it what it has shown stay as they were
+        plain = sources.clean_source(dict(raw, also=[]))
+        self.assertEqual(sorted(plain), ['enabled', 'exclude_people', 'id', 'match', 'name', 'people', 'type', 'weight'])
+        self.assertEqual(sources.history_key(plain), sources.history_key(sources.clean_source(
+            _source('people', 'a', people=[P1, P2], match='all'))))
+        for also in ([{'type': 'people', 'people': [P3]}],                  # a type twice
+                     [{'type': 'nonsense'}], ['date_range'],
+                     [{'type': 'place', 'countries': [], 'cities': []}],    # selects nothing
+                     [{'type': 'date_range', 'start': '2020-02-01', 'end': '2020-01-01'}],
+                     {'type': 'memories'}):                                  # not a list
+            with self.assertRaises(sources.Invalid, msg=also):
+                sources.clean_source(dict(raw, also=also))
+        # Memories are of this day already
+        for kind, other in (('memories', 'on_this_day'), ('on_this_day', 'memories')):
+            with self.assertRaises(sources.Invalid):
+                sources.clean_source(_source(kind, 'm', also=[{'type': other}]))
+
     def test_shared_settings_keep_what_is_left_out(self):
         shared = sources.clean_shared({'mix': 'pool'}, {'exclude_people': [P3], 'exclude_screenshots': True})
         self.assertEqual(shared['mix'], 'pool')
@@ -332,6 +358,36 @@ class Filters(unittest.TestCase):
         self.assertTrue(week[-1]['takenAt']['gte'].startswith('2024-02-28'))
         self.assertEqual(len(sources.on_this_day_branches('day', 'all', today=date(2025, 1, 1))),
                          sources.ALL_YEARS)
+
+    def test_conditions_combine(self):
+        # One way each: all fields of one filter
+        together = sources.source_filter(_source('people', 'a', people=[P1, P2], match='all', also=[
+            {'type': 'date_range', 'start': '2020-01-01', 'end': '2020-12-31'},
+            {'type': 'album', 'albums': [FAMILY]}]), {'exclude_albums': [HIDDEN]})
+        self.assertEqual(together['personIds'], {'all': [P1, P2]})
+        self.assertEqual(together['albumIds'], {'any': [FAMILY], 'none': [HIDDEN]})
+        self.assertTrue(together['takenAt']['gte'].startswith('2020-01-01T00:00:00'))
+        self.assertNotIn('or', together)
+        # A country or a city, and every earlier year: the branches multiply out
+        crossed = sources.source_filter(_source('on_this_day', 'b', window='day', years='5', also=[
+            {'type': 'place', 'countries': ['Japan'], 'cities': ['Taipei']}]), {})
+        self.assertEqual(len(crossed['or']), 10)
+        self.assertEqual(sum('country' in branch for branch in crossed['or']), 5)
+        self.assertTrue(all('takenAt' in branch for branch in crossed['or']))
+        # A date range keeps the years within it, and this year leaves none
+        def this_day_within(start, end):
+            return sources.source_filter(_source('on_this_day', 'c', window='day', years='all', also=[
+                {'type': 'date_range', 'start': start, 'end': end}]), {})
+        within = this_day_within(f'{TODAY.year - 3}-01-01', f'{TODAY.year - 2}-12-31')
+        self.assertEqual(len(within['or']), 2)
+        self.assertNotIn('takenAt', within)
+        self.assertEqual(sorted(branch['takenAt']['gte'][:4] for branch in within['or']),
+                         [str(TODAY.year - 3), str(TODAY.year - 2)])
+        self.assertIsNone(this_day_within(f'{TODAY.year}-01-01', f'{TODAY.year}-12-31'))
+        # This day counts double whichever condition asks for it
+        self.assertTrue(sources.on_this_day(_source('people', 'd', people=[P1], also=[
+            {'type': 'on_this_day', 'window': 'day', 'years': 'all'}])))
+        self.assertFalse(sources.on_this_day(_source('people', 'd', people=[P1])))
 
     def test_history_key_follows_the_conditions(self):
         base = _source('album', 'a', albums=[FAMILY])
@@ -697,6 +753,40 @@ class AgainstFakeImmich(unittest.TestCase):
         self.assertEqual({sources.choose()[1]['id'] for _ in range(10)}, {'a'})
         info = self.client.get('/immich/info?refresh=1').get_json()
         self.assertEqual(info['permissions']['missing'], ['memory.read'])
+
+    def test_conditions_together(self):
+        def shown(asset):
+            return asset['type'] == 'IMAGE' and asset['visibility'] == 'timeline'
+
+        # Someone, in one city, within some years: each photo meets all three
+        source = _source('people', 'a', people=[P1], also=[
+            {'type': 'place', 'cities': ['Taipei']},
+            {'type': 'date_range', 'start': '2012-01-01', 'end': '2017-12-31'}])
+        expected = {a['id'] for a in LIBRARY if shown(a) and P1 in a['personIds'] and a['city'] == 'Taipei'
+                    and 2012 <= a['takenAt'].year <= 2017}
+        self.assertGreater(len(expected), 2)
+        self.assertLess(len(expected), len({a['id'] for a in LIBRARY if shown(a) and P1 in a['personIds']}))
+        preview = self.client.post('/sources/preview', json={'source': source, 'shared': {}}).get_json()
+        self.assertEqual(preview['count'], len(expected))
+        self.assertLessEqual(set(preview['samples']), expected)
+        self.use(source)
+        self.assertEqual({sources.choose()[0]['id'] for _ in range(40)}, expected)
+
+        # Today's memories with someone in them: memories and a person together
+        memories = _source('memories', 'm', also=[{'type': 'people', 'people': [P2], 'match': 'any'}])
+        expected = {i for i in immich.memory_assets(TODAY) if shown(BY_ID[i]) and P2 in BY_ID[i]['personIds']}
+        self.assertTrue(expected)
+        self.assertEqual(self.client.post('/sources/preview', json={'source': memories, 'shared': {}})
+                         .get_json()['count'], len(expected))
+
+        # Named without a person's name, and a face in a further condition may be shown
+        self.use(memories)
+        described = sources.describe(config.immich()['sources'][0])
+        self.assertEqual(described['also'], [{'type': 'people', 'people': 1, 'match': 'any', 'excluded': 0}])
+        with app._lists_lock:
+            app._lists['people'] = None
+        self.assertEqual(self.client.get(f'/immich/people/{P2}/thumbnail').status_code, 200)
+        self.assertEqual(self.client.get(f'/immich/people/{P1}/thumbnail').status_code, 404)
 
     def test_thumbnails_only_for_what_the_server_picked(self):
         self.assertEqual(self.client.get(f'/sources/thumbnail/{LIBRARY[0]["id"]}').status_code, 404)

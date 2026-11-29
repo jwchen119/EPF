@@ -40,6 +40,15 @@ function formatCount(n) {
     return Number(n).toLocaleString(document.documentElement.lang || undefined);
 }
 
+// A source's conditions, its own type first, then the further ones: a photo must meet them all
+function sourceConditions(source) {
+    return [source].concat(source.also || []);
+}
+
+function hasCondition(source, type) {
+    return sourceConditions(source).some(condition => condition.type === type);
+}
+
 // What the page edits; saved with the rest of the settings
 let sourceList = cloneValue(SAVED_SETTINGS.sources || []);
 let excludedPeople = (SAVED_SETTINGS.exclude_people || []).slice();
@@ -252,6 +261,10 @@ function sourceLabel(source) {
     if (source.name) {
         return source.name;
     }
+    return sourceConditions(source).map(conditionLabel).join(t('src.and'));
+}
+
+function conditionLabel(source) {
     const sep = t('list.sep');
     switch (source.type) {
         case 'album': {
@@ -320,7 +333,7 @@ function sourceShares() {
     const boost = sharedPayload().boost_on_this_day;
     const live = sourceList.filter(source => source.enabled && sourceCounts[source.id] > 0);
     const weights = live.map(source => pool ? sourceCounts[source.id]
-        : source.weight * (boost && source.type === 'on_this_day' ? 2 : 1));
+        : source.weight * (boost && hasCondition(source, 'on_this_day') ? 2 : 1));
     const total = weights.reduce((sum, weight) => sum + weight, 0);
     return live.map((source, index) => ({ source: source, share: total ? weights[index] / total : 0 }));
 }
@@ -369,23 +382,24 @@ function renderSources() {
         const count = sourceCounts[source.id];
         const share = shareOf[source.id];
         const tags = [];
-        if (mix.boost_on_this_day && !pool && source.type === 'on_this_day' && source.enabled && count > 0) {
+        if (mix.boost_on_this_day && !pool && hasCondition(source, 'on_this_day') && source.enabled && count > 0) {
             tags.push(['', t('src.boosted')]);
         }
-        if (source.type === 'people' && sourcesInfo && !sourcesInfo.faces) {
+        if (hasCondition(source, 'people') && sourcesInfo && !sourcesInfo.faces) {
             tags.push(['', t('src.facesOff')]);
         }
-        if (source.type === 'album' && (source.albums || []).some(id => excludedAlbums.indexOf(id) !== -1)) {
+        if (sourceConditions(source).some(condition => condition.type === 'album'
+                && (condition.albums || []).some(id => excludedAlbums.indexOf(id) !== -1))) {
             tags.push(['bad', t('src.albumExcluded')]);
         }
-        if (source.type === 'memories' && permissionMissing('memory.read')) {
+        if (hasCondition(source, 'memories') && permissionMissing('memory.read')) {
             tags.push(['bad', t('src.needMemoryRead')]);
         }
         let shareText = '';
         if (!source.enabled) {
             shareText = t('src.disabled');
         } else if (count === 0) {
-            shareText = t(source.type === 'memories' ? 'src.noMemoriesToday' : 'src.noPhotos');
+            shareText = t(source.type === 'memories' && !(source.also || []).length ? 'src.noMemoriesToday' : 'src.noPhotos');
         } else if (share !== undefined) {
             shareText = tf('src.share', { pct: Math.round(share * 100) });
         }
@@ -490,8 +504,8 @@ function renderExclusions() {
     }
 
     // A source of an album that is also never to show has nothing left from it
-    const both = sourceList.filter(source => source.type === 'album')
-        .flatMap(source => source.albums || []).filter(id => excludedAlbums.indexOf(id) !== -1);
+    const both = sourceList.flatMap(sourceConditions).filter(condition => condition.type === 'album')
+        .flatMap(condition => condition.albums || []).filter(id => excludedAlbums.indexOf(id) !== -1);
     const conflict = document.getElementById('excludedConflict');
     conflict.hidden = !both.length;
     conflict.textContent = both.length ? tf('hint.excludedConflict', { names: both.map(albumName).join(t('list.sep')) }) : '';
@@ -576,8 +590,7 @@ function openSourcePicker() {
     document.getElementById('sourceBack').hidden = true;
     const body = document.getElementById('sourceBody');
     body.innerHTML = '<div class="type-grid">' + SOURCE_TYPES.map((type, index) => {
-        const blocked = type === 'people' && peopleUnavailable() ? t('src.needPersonRead')
-            : type === 'memories' && permissionMissing('memory.read') ? t('src.needMemoryRead') : '';
+        const blocked = typeBlocked(type);
         return '<button type="button" class="type-card" data-type="' + type + '"' + (blocked ? ' disabled' : '') + '>'
             + '<span class="src-icon c' + (index + 1) + '" style="background-color:var(--sc)">' + sourceIcon(type) + '</span>'
             + '<span><b>' + escapeHtml(t('type.' + type)) + '</b><small>'
@@ -634,20 +647,47 @@ function editExcludedPeople() {
     renderEditor();
 }
 
-// Whether the draft selects anything at all, as the server will check too
+// Whether every condition of the draft selects anything at all, as the server will check too
 function draftReady(draft) {
-    switch (draft.type) {
+    return sourceConditions(draft).every(conditionReady);
+}
+
+function conditionReady(condition) {
+    switch (condition.type) {
         case 'album':
-            return draft.albums.length > 0;
+            return condition.albums.length > 0;
         case 'people':
-            return draft.people.length > 0;
+            return condition.people.length > 0;
         case 'place':
-            return draft.countries.length + draft.cities.length > 0;
+            return condition.countries.length + condition.cities.length > 0;
         case 'date_range':
-            return !!draft.start && !!draft.end && draft.start <= draft.end;
+            return !!condition.start && !!condition.end && condition.start <= condition.end;
         default:
             return true;
     }
+}
+
+/*
+ * The types a draft can still add as a further condition: each type once,
+ * and memories never with this day in earlier years, which they are already
+ */
+function addableTypes(draft) {
+    const used = sourceConditions(draft).map(condition => condition.type);
+    return SOURCE_TYPES.filter(type => used.indexOf(type) === -1
+        && !(type === 'memories' && used.indexOf('on_this_day') !== -1)
+        && !(type === 'on_this_day' && used.indexOf('memories') !== -1));
+}
+
+// The condition a control in the editor belongs to: 0 is the source's own type, then the further ones
+function conditionAt(element) {
+    const holder = element.closest('[data-cond]');
+    const index = holder ? Number(holder.dataset.cond) : 0;
+    return index === 0 ? editor.draft : (editor.draft.also || [])[index - 1];
+}
+
+function typeBlocked(type) {
+    return type === 'people' && peopleUnavailable() ? t('src.needPersonRead')
+        : type === 'memories' && permissionMissing('memory.read') ? t('src.needMemoryRead') : '';
 }
 
 function radioRow(name, current, options) {
@@ -657,13 +697,13 @@ function radioRow(name, current, options) {
         + '</div>';
 }
 
-function facesHtml(draft, excluding) {
+function facesHtml(condition, excluding) {
     if (!lists.people) {
         return '<p class="hint">' + escapeHtml(t(peopleUnavailable() ? 'src.needPersonRead' : 'status.checking')) + '</p>';
     }
     const shown = lists.people.filter(person => person.named || editor.showUnnamed);
-    const included = excluding ? draft.people : draft.people;
-    const left = excluding ? [] : draft.exclude_people || [];
+    const included = condition.people;
+    const left = excluding ? [] : condition.exclude_people || [];
     return '<div class="faces" role="group">' + shown.map(person => {
         const state = included.indexOf(person.id) !== -1 ? (excluding ? 'out' : 'in')
             : left.indexOf(person.id) !== -1 ? 'out' : '';
@@ -699,54 +739,9 @@ function renderEditor() {
         if (!lists.people) {
             loadList('people').then(() => { if (editor) renderEditor(); }).catch(() => {});
         }
-    } else if (draft.type === 'album') {
-        if (!lists.albums) {
-            html = '<p class="hint">' + escapeHtml(t('status.checking')) + '</p>';
-            loadList('albums').then(() => { if (editor) renderEditor(); }).catch(() => {});
-        } else {
-            html = '<div class="form-group"><span class="field-label">' + escapeHtml(t('src.chooseAlbums')) + '</span>'
-                + chipsHtml(lists.albums.map(album => ({ value: album.id, label: album.name, count: album.count })),
-                    draft.albums, 'data-album')
-                + '<p class="hint">' + escapeHtml(t('src.albumIdHint')) + '</p></div>';
-        }
-    } else if (draft.type === 'people') {
-        html = '<div class="row2"><div class="form-group"><span class="field-label">' + escapeHtml(t('src.match')) + '</span>'
-            + radioRow('ed-match', draft.match, [['any', 'src.matchAny'], ['all', 'src.matchAll']]) + '</div>'
-            + '<div class="form-group"><span class="field-label">' + escapeHtml(t('src.clickDoes')) + '</span>'
-            + radioRow('ed-click', editor.clickOut ? 'out' : 'in', [['in', 'src.clickIn'], ['out', 'src.clickOut']]) + '</div></div>'
-            + facesHtml(draft, false);
-        if (!lists.people) {
-            loadList('people').then(() => { if (editor) renderEditor(); }).catch(() => {});
-        }
-    } else if (draft.type === 'on_this_day') {
-        const today = new Date();
-        html = '<div class="row2"><div class="form-group"><span class="field-label">' + escapeHtml(t('src.window')) + '</span>'
-            + radioRow('ed-window', draft.window, [['day', 'win.day'], ['week', 'win.week'], ['month', 'win.month']]) + '</div>'
-            + '<div class="form-group"><span class="field-label">' + escapeHtml(t('src.years')) + '</span>'
-            + radioRow('ed-years', draft.years, [['all', 'years.all'], ['10', 'years.10'], ['5', 'years.5']]) + '</div></div>'
-            + '<p class="hint">' + escapeHtml(tf('src.onThisDayHint', {
-                date: String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0'),
-            })) + '</p>';
-    } else if (draft.type === 'place') {
-        if (!lists.places) {
-            html = '<p class="hint">' + escapeHtml(t('status.checking')) + '</p>';
-            loadList('places').then(() => { if (editor) renderEditor(); }).catch(() => {});
-        } else {
-            html = '<div class="form-group"><span class="field-label">' + escapeHtml(t('src.countries')) + '</span>'
-                + chipsHtml(lists.places.countries.map(name => ({ value: name, label: name })), draft.countries, 'data-country') + '</div>'
-                + '<div class="form-group"><span class="field-label">' + escapeHtml(t('src.cities')) + '</span>'
-                + chipsHtml(lists.places.cities.map(name => ({ value: name, label: name })), draft.cities, 'data-city')
-                + '<p class="hint">' + escapeHtml(t('src.placeHint')) + '</p></div>';
-        }
-    } else if (draft.type === 'date_range') {
-        const year = new Date().getFullYear();
-        html = '<div class="form-group"><span class="field-label">' + escapeHtml(t('src.taken')) + '</span>'
-            + '<div class="date-row"><input type="date" id="edStart" value="' + escapeHtml(draft.start) + '" aria-label="'
-            + escapeHtml(t('src.from')) + '"><span class="hint">' + escapeHtml(t('time.to')) + '</span>'
-            + '<input type="date" id="edEnd" value="' + escapeHtml(draft.end) + '" aria-label="' + escapeHtml(t('src.until')) + '"></div></div>'
-            + chipsHtml([year, year - 1, year - 2].map(value => ({ value: String(value), label: String(value) })), [], 'data-year');
-    } else if (draft.type === 'memories') {
-        html = '<p class="hint">' + escapeHtml(t('src.memoriesHint')) + '</p>';
+    } else {
+        html = '<div class="cond-main" data-cond="0">' + conditionHtml(draft, 0) + '</div>'
+            + furtherConditionsHtml(draft);
     }
 
     if (!excluding) {
@@ -771,6 +766,96 @@ function renderEditor() {
         renderResult();
         scheduleEditorPreview(0);
     }
+}
+
+// What a list the controls need is loaded first; the editor is drawn again once it is in
+function whenListed(name) {
+    if (lists[name]) {
+        return true;
+    }
+    loadList(name).then(() => { if (editor) renderEditor(); }).catch(() => {});
+    return false;
+}
+
+/*
+ * The controls of one condition. Its index (0 for the source's own type) keeps
+ * the names of its radio buttons apart from another condition's.
+ */
+function conditionHtml(condition, index) {
+    const checking = '<p class="hint">' + escapeHtml(t('status.checking')) + '</p>';
+    switch (condition.type) {
+        case 'album':
+            if (!whenListed('albums')) {
+                return checking;
+            }
+            return '<div class="form-group"><span class="field-label">' + escapeHtml(t('src.chooseAlbums')) + '</span>'
+                + chipsHtml(lists.albums.map(album => ({ value: album.id, label: album.name, count: album.count })),
+                    condition.albums, 'data-album')
+                + '<p class="hint">' + escapeHtml(t('src.albumIdHint')) + '</p></div>';
+        case 'people':
+            whenListed('people');
+            return '<div class="row2"><div class="form-group"><span class="field-label">' + escapeHtml(t('src.match')) + '</span>'
+                + radioRow('ed-match-' + index, condition.match, [['any', 'src.matchAny'], ['all', 'src.matchAll']]) + '</div>'
+                + '<div class="form-group"><span class="field-label">' + escapeHtml(t('src.clickDoes')) + '</span>'
+                + radioRow('ed-click', editor.clickOut ? 'out' : 'in', [['in', 'src.clickIn'], ['out', 'src.clickOut']]) + '</div></div>'
+                + facesHtml(condition, false);
+        case 'on_this_day': {
+            const today = new Date();
+            return '<div class="row2"><div class="form-group"><span class="field-label">' + escapeHtml(t('src.window')) + '</span>'
+                + radioRow('ed-window-' + index, condition.window, [['day', 'win.day'], ['week', 'win.week'], ['month', 'win.month']]) + '</div>'
+                + '<div class="form-group"><span class="field-label">' + escapeHtml(t('src.years')) + '</span>'
+                + radioRow('ed-years-' + index, condition.years, [['all', 'years.all'], ['10', 'years.10'], ['5', 'years.5']]) + '</div></div>'
+                + '<p class="hint">' + escapeHtml(tf('src.onThisDayHint', {
+                    date: String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0'),
+                })) + '</p>';
+        }
+        case 'place':
+            if (!whenListed('places')) {
+                return checking;
+            }
+            return '<div class="form-group"><span class="field-label">' + escapeHtml(t('src.countries')) + '</span>'
+                + chipsHtml(lists.places.countries.map(name => ({ value: name, label: name })), condition.countries, 'data-country') + '</div>'
+                + '<div class="form-group"><span class="field-label">' + escapeHtml(t('src.cities')) + '</span>'
+                + chipsHtml(lists.places.cities.map(name => ({ value: name, label: name })), condition.cities, 'data-city')
+                + '<p class="hint">' + escapeHtml(t('src.placeHint')) + '</p></div>';
+        case 'date_range': {
+            const year = new Date().getFullYear();
+            return '<div class="form-group"><span class="field-label">' + escapeHtml(t('src.taken')) + '</span>'
+                + '<div class="date-row"><input type="date" data-field="start" value="' + escapeHtml(condition.start) + '" aria-label="'
+                + escapeHtml(t('src.from')) + '"><span class="hint">' + escapeHtml(t('time.to')) + '</span>'
+                + '<input type="date" data-field="end" value="' + escapeHtml(condition.end) + '" aria-label="' + escapeHtml(t('src.until')) + '"></div></div>'
+                + chipsHtml([year, year - 1, year - 2].map(value => ({ value: String(value), label: String(value) })), [], 'data-year');
+        }
+        case 'memories':
+            return '<p class="hint">' + escapeHtml(t('src.memoriesHint')) + '</p>';
+        default:
+            return '';
+    }
+}
+
+// The conditions a photo must meet as well, and buttons to add another
+function furtherConditionsHtml(draft) {
+    const extras = draft.also || [];
+    const addable = addableTypes(draft);
+    if (!extras.length && !addable.length) {
+        return '';
+    }
+    return '<div class="also"><div class="also-head"><span class="field-label">' + escapeHtml(t('src.also')) + '</span>'
+        + '<span class="hint">' + escapeHtml(t('src.alsoHint')) + '</span></div>'
+        + extras.map((condition, index) => '<section class="cond" data-cond="' + (index + 1) + '">'
+            + '<div class="cond-head"><span class="src-icon c' + (SOURCE_TYPES.indexOf(condition.type) + 1)
+            + '" style="background-color:var(--sc)">' + sourceIcon(condition.type) + '</span>'
+            + '<b>' + escapeHtml(t('type.' + condition.type)) + '</b>'
+            + '<button type="button" class="icon-act" data-act="remove-cond" aria-label="' + escapeHtml(t('src.removeCondition'))
+            + '" title="' + escapeHtml(t('src.removeCondition')) + '">'
+            + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>'
+            + '</button></div>' + conditionHtml(condition, index + 1) + '</section>').join('')
+        + (addable.length ? '<div class="chips cond-add">' + addable.map(type => {
+            const blocked = typeBlocked(type);
+            return '<button type="button" class="chip" data-add="' + type + '"' + (blocked ? ' disabled title="'
+                + escapeHtml(blocked) + '"' : '') + '>+ ' + escapeHtml(t('type.' + type)) + '</button>';
+        }).join('') + '</div>' : '')
+        + '</div>';
 }
 
 /*
@@ -886,6 +971,9 @@ function onEditorClick(event) {
             return;
         }
         const saved = cloneValue(draft);
+        if (saved.also && !saved.also.length) {
+            delete saved.also;
+        }
         if (editor.editingId) {
             sourceList = sourceList.map(source => source.id === editor.editingId ? saved : source);
         } else {
@@ -902,26 +990,44 @@ function onEditorClick(event) {
         scheduleEditorPreview(0);
         return;
     }
+    if (target.dataset.add) {
+        draft.also = (draft.also || []).concat(Object.assign({ type: target.dataset.add }, sourceDefaults(target.dataset.add)));
+        renderEditor();
+        return;
+    }
+    if (act === 'remove-cond') {
+        const holder = target.closest('[data-cond]');
+        draft.also = (draft.also || []).filter((condition, index) => index + 1 !== Number(holder.dataset.cond));
+        renderEditor();
+        return;
+    }
+    if (editor.kind === 'exclude') {
+        if (!target.dataset.person) {
+            return;
+        }
+        draft.people = toggled(draft.people, target.dataset.person);
+        renderEditor();
+        return;
+    }
+    const condition = conditionAt(target);
     if (target.dataset.person) {
         const id = target.dataset.person;
-        if (editor.kind === 'exclude') {
-            draft.people = toggled(draft.people, id);
-        } else if (editor.clickOut) {
-            draft.exclude_people = toggled(draft.exclude_people || [], id);
-            draft.people = draft.people.filter(person => person !== id);
+        if (editor.clickOut) {
+            condition.exclude_people = toggled(condition.exclude_people || [], id);
+            condition.people = condition.people.filter(person => person !== id);
         } else {
-            draft.people = toggled(draft.people, id);
-            draft.exclude_people = (draft.exclude_people || []).filter(person => person !== id);
+            condition.people = toggled(condition.people, id);
+            condition.exclude_people = (condition.exclude_people || []).filter(person => person !== id);
         }
     } else if (target.dataset.album) {
-        draft.albums = toggled(draft.albums, target.dataset.album);
+        condition.albums = toggled(condition.albums, target.dataset.album);
     } else if (target.dataset.country) {
-        draft.countries = toggled(draft.countries, target.dataset.country);
+        condition.countries = toggled(condition.countries, target.dataset.country);
     } else if (target.dataset.city) {
-        draft.cities = toggled(draft.cities, target.dataset.city);
+        condition.cities = toggled(condition.cities, target.dataset.city);
     } else if (target.dataset.year) {
-        draft.start = target.dataset.year + '-01-01';
-        draft.end = target.dataset.year + '-12-31';
+        condition.start = target.dataset.year + '-01-01';
+        condition.end = target.dataset.year + '-12-31';
     } else {
         return;
     }
@@ -939,25 +1045,27 @@ function onEditorChange(event) {
         renderEditor();
         return;
     }
-    switch (target.name) {
+    // A condition's radio buttons are named after it: ed-match-0, ed-years-2
+    const condition = conditionAt(target);
+    switch ((target.name || '').replace(/-\d+$/, '')) {
         case 'ed-match':
-            draft.match = target.value;
+            condition.match = target.value;
             break;
         case 'ed-click':
             editor.clickOut = target.value === 'out';
             return;
         case 'ed-window':
-            draft.window = target.value;
+            condition.window = target.value;
             break;
         case 'ed-years':
-            draft.years = target.value;
+            condition.years = target.value;
             break;
         case 'ed-weight':
             draft.weight = Number(target.value);
             return;
         default:
-            if (target.id === 'edStart' || target.id === 'edEnd') {
-                draft[target.id === 'edStart' ? 'start' : 'end'] = target.value;
+            if (target.dataset.field === 'start' || target.dataset.field === 'end') {
+                condition[target.dataset.field] = target.value;
                 renderResult();
                 scheduleEditorPreview();
             }

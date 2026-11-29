@@ -3,7 +3,9 @@ Photo sources: where the frame's photos come from on Immich 3.2 or later.
 
 A source is one way of finding photos - albums, people, this day in earlier
 years, places, a stretch of dates, the memories Immich shows today - kept in
-config.yaml as a list under immich.sources. For each photo the frame needs,
+config.yaml as a list under immich.sources. It may ask for further conditions
+of other types ('also'), all of which a photo must meet too: some people, taken
+in one year, in one city. For each photo the frame needs,
 one enabled source is drawn, by its weight or, when the sources are pooled,
 by its share of the photos; then a photo of that source it has not shown yet
 (tracking.py keeps one history per source). Conditions every source shares - no
@@ -135,33 +137,61 @@ def clean_source(raw):
               'weight': min(max(weight, WEIGHTS[0]), WEIGHTS[-1]),
               'enabled': _flag(raw.get('enabled'), True)}
 
+    source.update(_clean_condition(kind, raw))
+
+    # Further conditions a photo must meet as well, each of another type
+    also = raw.get('also')
+    if also:
+        if not isinstance(also, list) or len(also) >= len(TYPES):
+            raise Invalid(f"source: expected a list of at most {len(TYPES) - 1} further conditions")
+        kinds, extras = [kind], []
+        for item in also:
+            if not isinstance(item, dict) or item.get('type') not in TYPES:
+                raise Invalid("source: unknown condition")
+            if item['type'] in kinds:
+                raise Invalid(f"source: {item['type']} is a condition already")
+            kinds.append(item['type'])
+            extras.append(dict({'type': item['type']}, **_clean_condition(item['type'], item)))
+        if {'memories', 'on_this_day'} <= set(kinds):
+            # Today's memories are of this day in earlier years already, and
+            # the two together would multiply out into thousands of branches
+            raise Invalid("source: memories are of this day already")
+        # Only when there are any, so that a source without keeps its history key
+        source['also'] = extras
+    return source
+
+def _clean_condition(kind, raw):
+    """ The fields of one condition of a type, each checked. Raises Invalid. """
     if kind == 'album':
-        source['albums'] = _ids(raw.get('albums'), 'albums')
-        if not source['albums']:
-            raise Invalid("album source: choose at least one album")
-    elif kind == 'people':
-        source['people'] = _ids(raw.get('people'), 'people')
-        if not source['people']:
-            raise Invalid("people source: choose at least one person")
-        source['match'] = raw.get('match') if raw.get('match') in MATCHES else 'any'
-        source['exclude_people'] = [person for person in _ids(raw.get('exclude_people'), 'exclude_people')
-                                    if person not in source['people']]
-    elif kind == 'on_this_day':
-        source['window'] = raw.get('window') if raw.get('window') in WINDOWS else 'day'
+        albums = _ids(raw.get('albums'), 'albums')
+        if not albums:
+            raise Invalid("albums: choose at least one album")
+        return {'albums': albums}
+    if kind == 'people':
+        people = _ids(raw.get('people'), 'people')
+        if not people:
+            raise Invalid("people: choose at least one person")
+        return {'people': people,
+                'match': raw.get('match') if raw.get('match') in MATCHES else 'any',
+                'exclude_people': [person for person in _ids(raw.get('exclude_people'), 'exclude_people')
+                                   if person not in people]}
+    if kind == 'on_this_day':
         years = str(raw.get('years', 'all'))
-        source['years'] = years if years in YEAR_SPANS else 'all'
-    elif kind == 'place':
-        source['countries'] = _names(raw.get('countries'), 'countries')
-        source['cities'] = _names(raw.get('cities'), 'cities')
-        if not source['countries'] and not source['cities']:
-            raise Invalid("place source: choose at least one place")
-    elif kind == 'date_range':
+        return {'window': raw.get('window') if raw.get('window') in WINDOWS else 'day',
+                'years': years if years in YEAR_SPANS else 'all'}
+    if kind == 'place':
+        countries = _names(raw.get('countries'), 'countries')
+        cities = _names(raw.get('cities'), 'cities')
+        if not countries and not cities:
+            raise Invalid("places: choose at least one place")
+        return {'countries': countries, 'cities': cities}
+    if kind == 'date_range':
         start = _day(raw.get('start'), 'start')
         end = _day(raw.get('end'), 'end')
         if end < start:
             raise Invalid("date range: the end is before the start")
-        source['start'], source['end'] = start.isoformat(), end.isoformat()
-    return source
+        return {'start': start.isoformat(), 'end': end.isoformat()}
+    return {}
 
 def clean_sources(raw):
     """ The list of sources as stored. Raises Invalid. """
@@ -269,42 +299,96 @@ def memory_ids(today=None):
         _memories.update({'url': url, 'day': day, 'at': now, 'ids': ids})
     return ids
 
+def conditions(source):
+    """ A source's conditions as (type, fields), its own type first: a photo must meet them all """
+    return [(source['type'], source)] + [(extra['type'], extra) for extra in source.get('also') or []]
+
+def _alternatives(kind, condition):
+    """
+    One condition as the filter parts any one of which will do; none when
+    nothing can match (memories on a day without any)
+    """
+    if kind == 'album':
+        return [{'albumIds': {'any': list(condition['albums'])}}]
+    if kind == 'people':
+        return [{'personIds': {condition.get('match', 'any'): list(condition['people'])}}]
+    if kind == 'on_this_day':
+        return on_this_day_branches(condition.get('window', 'day'), condition.get('years', 'all'))
+    if kind == 'place':
+        parts = []
+        if condition.get('countries'):
+            parts.append({'country': {'in': list(condition['countries'])}})
+        if condition.get('cities'):
+            parts.append({'city': {'in': list(condition['cities'])}})
+        return parts
+    if kind == 'date_range':
+        start = date.fromisoformat(condition['start'])
+        end = date.fromisoformat(condition['end']) + timedelta(days=1)
+        return [{'takenAt': {'gte': _local_midnight(start), 'lt': _local_midnight(end)}}]
+    if kind == 'memories':
+        # A search takes one id per condition, so each photo is a branch
+        return [{'id': {'eq': asset_id}} for asset_id in memory_ids()]
+    return []
+
+def _both(first, second):
+    """
+    Two filter parts that must both hold, as one; None when they cannot. Only
+    the date taken can be asked twice (a date range and this day in earlier
+    years), and then the stretch both allow is kept.
+    """
+    merged = dict(first)
+    for key, value in second.items():
+        if key not in merged:
+            merged[key] = value
+        elif key == 'takenAt':
+            start = max(merged[key]['gte'], value['gte'], key=datetime.fromisoformat)
+            end = min(merged[key]['lt'], value['lt'], key=datetime.fromisoformat)
+            if datetime.fromisoformat(start) >= datetime.fromisoformat(end):
+                return None
+            merged[key] = {'gte': start, 'lt': end}
+        else:
+            raise ValueError(f"two conditions on {key}")
+    return merged
+
 def source_filter(source, settings):
     """
     The Immich search filter for one source, with the shared settings added;
-    None for a memories source on a day Immich shows no memories
+    None when nothing can match: memories on a day Immich shows none, or
+    conditions that rule each other out
     """
     search_filter = shared_filter(settings)
     exclude_people = list(settings.get('exclude_people') or [])
     exclude_albums = list(settings.get('exclude_albums') or [])
-    kind = source['type']
-    if kind == 'album':
-        search_filter['albumIds'] = {'any': list(source['albums'])}
-    elif kind == 'people':
-        search_filter['personIds'] = {source.get('match', 'any'): list(source['people'])}
-        exclude_people += source.get('exclude_people') or []
-    elif kind == 'on_this_day':
-        search_filter['or'] = on_this_day_branches(source.get('window', 'day'), source.get('years', 'all'))
-    elif kind == 'place':
-        branches = []
-        if source.get('countries'):
-            branches.append({'country': {'in': list(source['countries'])}})
-        if source.get('cities'):
-            branches.append({'city': {'in': list(source['cities'])}})
-        if len(branches) == 1:
-            search_filter.update(branches[0])
-        else:
-            search_filter['or'] = branches
-    elif kind == 'date_range':
-        start = date.fromisoformat(source['start'])
-        end = date.fromisoformat(source['end']) + timedelta(days=1)
-        search_filter['takenAt'] = {'gte': _local_midnight(start), 'lt': _local_midnight(end)}
-    elif kind == 'memories':
-        ids = memory_ids()
-        if not ids:
+    # The fields of a filter must all hold. A condition met one way joins them;
+    # one met in several (the years, a country or a city, each memory) is
+    # or-branches, and two such multiply out, as a branch holds no branches.
+    # Memories and this day never meet (clean_source), so that stays at most
+    # MAX_MEMORY_PHOTOS x 2 branches.
+    fixed, branches = {}, [{}]
+    for kind, condition in conditions(source):
+        alternatives = _alternatives(kind, condition)
+        if not alternatives:
             return None
-        # A search takes one id per condition, so each photo is a branch
-        search_filter['or'] = [{'id': {'eq': asset_id}} for asset_id in ids]
+        if kind == 'people':
+            exclude_people += condition.get('exclude_people') or []
+        if len(alternatives) == 1:
+            fixed = _both(fixed, alternatives[0])
+            if fixed is None:
+                return None
+        else:
+            branches = [both for branch in branches for alternative in alternatives
+                        if (both := _both(branch, alternative)) is not None]
+    if 'takenAt' in fixed and any('takenAt' in branch for branch in branches):
+        # A date range and this day in earlier years: the days within the range
+        taken = {'takenAt': fixed.pop('takenAt')}
+        branches = [both for branch in branches if (both := _both(branch, taken)) is not None]
+    if not branches:
+        return None
+    search_filter.update(fixed)
+    if len(branches) == 1:
+        search_filter.update(branches[0])
+    else:
+        search_filter['or'] = branches
     # An id in both any/all and none matches nothing, which is what the
     # person asked for: excluded wins
     if exclude_people:
@@ -394,27 +478,38 @@ def describe(source):
     own name, and a few facts. Never a person's name.
     """
     info = {'id': source['id'], 'type': source['type'], 'name': source.get('name') or ''}
-    kind = source['type']
+    info.update(_describe_condition(source['type'], source))
+    if source.get('also'):
+        info['also'] = [dict({'type': extra['type']}, **_describe_condition(extra['type'], extra))
+                        for extra in source['also']]
+    return info
+
+def _describe_condition(kind, condition):
+    info = {}
     if kind == 'album':
         try:
             names = {album['id']: album['name'] for album in albums()}
         except immich.ImmichError:
             names = {}
-        info['albums'] = [names.get(album_id, '?') for album_id in source.get('albums', [])]
+        info['albums'] = [names.get(album_id, '?') for album_id in condition.get('albums', [])]
     elif kind == 'people':
-        info['people'] = len(source.get('people', []))
-        info['match'] = source.get('match', 'any')
-        info['excluded'] = len(source.get('exclude_people', []))
+        info['people'] = len(condition.get('people', []))
+        info['match'] = condition.get('match', 'any')
+        info['excluded'] = len(condition.get('exclude_people', []))
     elif kind == 'on_this_day':
-        info['window'] = source.get('window', 'day')
-        info['years'] = source.get('years', 'all')
+        info['window'] = condition.get('window', 'day')
+        info['years'] = condition.get('years', 'all')
     elif kind == 'place':
-        info['places'] = list(source.get('countries', [])) + list(source.get('cities', []))
+        info['places'] = list(condition.get('countries', [])) + list(condition.get('cities', []))
     elif kind == 'date_range':
-        info['start'], info['end'] = source.get('start'), source.get('end')
+        info['start'], info['end'] = condition.get('start'), condition.get('end')
     return info
 
 # -------------------------------------------------------------------- choosing
+
+def on_this_day(source):
+    """ Whether one of a source's conditions is this day in earlier years: it counts double today """
+    return any(kind == 'on_this_day' for kind, _ in conditions(source))
 
 def _weighted_order(items, weights):
     """ Every item once, drawn by weight: the order to try sources in """
@@ -508,7 +603,7 @@ def choose(settings=None, passed=()):
         weights = [total for _, total in live]
     else:
         boost = _flag(settings.get('boost_on_this_day'), True)
-        weights = [source['weight'] * (ON_THIS_DAY_BOOST if boost and source['type'] == 'on_this_day' else 1)
+        weights = [source['weight'] * (ON_THIS_DAY_BOOST if boost and on_this_day(source) else 1)
                    for source, _ in live]
 
     pick = _pick_newest if settings.get('image_order') == 'newest' else _pick_random

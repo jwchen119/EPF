@@ -636,8 +636,9 @@ def immich_person_thumbnail(person_id):
     settings_now = config.immich()
     known.update(settings_now.get('exclude_people') or [])
     for source in settings_now.get('sources') or []:
-        known.update(source.get('people') or [])
-        known.update(source.get('exclude_people') or [])
+        for condition in [source] + list(source.get('also') or []):
+            known.update(condition.get('people') or [])
+            known.update(condition.get('exclude_people') or [])
     if person_id not in known:
         return _no_store(jsonify({'error': 'unknown person'})), 404
     try:
@@ -673,7 +674,7 @@ def preview_source():
         return _no_store(jsonify({'error': 'invalid', 'detail': str(error)})), 400
     try:
         search_filter = sources.source_filter(source, settings_now)
-        # None: a memories source on a day without memories
+        # None: memories on a day without any, or conditions that rule each other out
         total = immich.count_assets(search_filter) if search_filter else 0
         samples = [asset['id'] for asset in immich.random_assets(search_filter, 6)] if total else []
     except immich.ImmichError as error:

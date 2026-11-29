@@ -380,7 +380,7 @@ const TRANSLATIONS = {
         'src.needPersonRead': 'Needs person.read on the API key',
         'src.needMemoryRead': 'Needs memory.read on the API key',
         'src.moreLater': 'Text search, favourites, ratings and tags are planned for a later version.',
-        'src.pickHint': 'Choose one; the conditions come next.',
+        'src.pickHint': 'Choose one; the conditions come next, and more can be added there.',
         'src.chooseAlbums': 'Albums (choose any number)',
         'src.albumIdHint': 'Remembered by id, so renaming an album in Immich does not break it.',
         'src.noAlbums': 'No albums in Immich',
@@ -412,6 +412,10 @@ const TRANSLATIONS = {
         'src.resample': 'Draw 6 others',
         'src.nothingMatches': 'No photos match; try other conditions.',
         'src.needPhotos': 'It needs photos before it can be added.',
+        'src.and': ' + ',
+        'src.also': 'Also has to match',
+        'src.alsoHint': 'A photo has to meet every condition, so each one added leaves fewer.',
+        'src.removeCondition': 'Remove this condition',
         'src.addedNotSaved': 'Done - remember to save the settings'
     },
     'zh-Hant': {
@@ -789,7 +793,7 @@ const TRANSLATIONS = {
         'src.needPersonRead': '金鑰缺少 person.read',
         'src.needMemoryRead': '金鑰缺少 memory.read',
         'src.moreLater': '文字描述搜尋、收藏、評分與標籤會在之後的版本加入。',
-        'src.pickHint': '選一種，下一步設定條件。',
+        'src.pickHint': '選一種，下一步設定條件，也可以再加上其他條件。',
         'src.chooseAlbums': '選擇相簿（可複選）',
         'src.albumIdHint': '用相簿 ID 記住，之後在 Immich 改相簿名稱也不會斷。',
         'src.noAlbums': 'Immich 裡沒有相簿',
@@ -821,6 +825,10 @@ const TRANSLATIONS = {
         'src.resample': '重新抽 6 張',
         'src.nothingMatches': '沒有符合的照片，換個條件試試。',
         'src.needPhotos': '要有照片才能加入。',
+        'src.and': '＋',
+        'src.also': '同時要符合',
+        'src.alsoHint': '照片要符合所有條件才會選到，所以每加一個條件，張數只會變少。',
+        'src.removeCondition': '移除這個條件',
         'src.addedNotSaved': '完成，記得儲存設定'
     },
     'zh-Hans': {
@@ -1198,7 +1206,7 @@ const TRANSLATIONS = {
         'src.needPersonRead': '密钥缺少 person.read',
         'src.needMemoryRead': '密钥缺少 memory.read',
         'src.moreLater': '文字描述搜索、收藏、评分与标签会在之后的版本加入。',
-        'src.pickHint': '选一种，下一步设置条件。',
+        'src.pickHint': '选一种，下一步设置条件，也可以再加上其他条件。',
         'src.chooseAlbums': '选择相册（可多选）',
         'src.albumIdHint': '用相册 ID 记住，之后在 Immich 改相册名称也不会断。',
         'src.noAlbums': 'Immich 里没有相册',
@@ -1230,6 +1238,10 @@ const TRANSLATIONS = {
         'src.resample': '重新抽 6 张',
         'src.nothingMatches': '没有符合的照片，换个条件试试。',
         'src.needPhotos': '要有照片才能加入。',
+        'src.and': '＋',
+        'src.also': '同时要符合',
+        'src.alsoHint': '照片要符合所有条件才会选到，所以每加一个条件，张数只会变少。',
+        'src.removeCondition': '移除这个条件',
         'src.addedNotSaved': '完成，记得保存设置'
     },
     'ja': {
@@ -1607,7 +1619,7 @@ const TRANSLATIONS = {
         'src.needPersonRead': 'API キーに person.read が必要です',
         'src.needMemoryRead': 'API キーに memory.read が必要です',
         'src.moreLater': 'テキスト検索、お気に入り、評価、タグは今後のバージョンで追加する予定です。',
-        'src.pickHint': '1つ選ぶと、次に条件を設定します。',
+        'src.pickHint': '1つ選ぶと、次に条件を設定します。そこでほかの条件も追加できます。',
         'src.chooseAlbums': 'アルバム（複数可）',
         'src.albumIdHint': 'ID で記録するので、Immich でアルバム名を変えても大丈夫です。',
         'src.noAlbums': 'Immich にアルバムがありません',
@@ -1639,6 +1651,10 @@ const TRANSLATIONS = {
         'src.resample': '別の6枚',
         'src.nothingMatches': '当てはまる写真がありません。条件を変えてみてください。',
         'src.needPhotos': '写真がないと追加できません。',
+        'src.and': '＋',
+        'src.also': 'さらに満たす条件',
+        'src.alsoHint': 'すべての条件を満たす写真だけが選ばれるため、条件を足すほど枚数は減ります。',
+        'src.removeCondition': 'この条件を外す',
         'src.addedNotSaved': '完了しました。設定の保存をお忘れなく'
     }
 };

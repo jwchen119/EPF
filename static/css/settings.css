@@ -2105,6 +2105,68 @@ button.small {
     min-width: 0;
 }
 
+/* A source's own condition, then the further ones, each in its own box */
+.cond-main {
+    display: flex;
+    flex-direction: column;
+    gap: 1.1rem;
+}
+
+.also {
+    display: flex;
+    flex-direction: column;
+    gap: 0.7rem;
+    padding-top: 1rem;
+    border-top: 1px dashed var(--line-strong);
+}
+
+.also-head {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+}
+
+.cond {
+    display: flex;
+    flex-direction: column;
+    gap: 0.8rem;
+    padding: 0.8rem 0.9rem 0.9rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+}
+
+.cond-head {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+}
+
+.cond-head b {
+    flex: 1;
+    min-width: 0;
+    font-size: 0.92rem;
+}
+
+.cond-head .src-icon {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+}
+
+.cond-head .src-icon svg {
+    width: 15px;
+    height: 15px;
+}
+
+.cond-add .chip {
+    border-style: dashed;
+}
+
+.cond-add .chip:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
 /* ---------- picture: live preview ---------- */
 
 .pic-layout {
