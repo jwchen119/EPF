@@ -1532,33 +1532,49 @@ button.small {
 
 .photo-from {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 0.45rem;
     min-width: 0;
     font-weight: 600;
     font-size: 0.92rem;
+    line-height: 1.4;
 }
 
 .photo-from i {
     width: 10px;
     height: 10px;
+    margin-top: calc(0.7em - 5px);
     border-radius: 3px;
     flex-shrink: 0;
     background-color: var(--accent);
 }
 
+/* A source named by several conditions runs long: two lines at most, the
+   whole of it in the title */
 .photo-from span {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
 }
 
+/* The swap button keeps its place at the right whatever the source's name:
+   the facts take what is left and wrap within it */
 .photo-facts-row {
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
     gap: 0.6rem;
-    flex-wrap: wrap;
+}
+
+.photo-facts-row .photo-facts {
+    flex: 1 1 auto;
+}
+
+.photo-facts-row > button {
+    flex-shrink: 0;
 }
 
 .facts {

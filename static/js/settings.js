@@ -746,6 +746,7 @@ function fillFrom(element, source) {
     swatch.style.backgroundColor = 'var(--sc)';
     const label = document.createElement('span');
     label.textContent = tf('photo.from', { source: sourceLabel(source) });
+    label.title = label.textContent;
     element.append(swatch, label);
 }
 
