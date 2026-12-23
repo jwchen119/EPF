@@ -15,11 +15,15 @@ import threading
 import time
 from datetime import datetime, timedelta
 
+from concurrent.futures import ThreadPoolExecutor
+
 import ntplib
+import numpy as np
 from flask import (Flask, jsonify, redirect, render_template, request, send_file,
                    url_for)
-from epf import (__version__, battery, calibration, config, credentials, discovery, eventlog,
-                 imaging, immich, notify, state, tracking)
+from PIL import Image, ImageOps
+from epf import (__version__, battery, calibration, config, credentials, discovery, dither,
+                 eventlog, imaging, immich, notify, sources, state, tracking)
 
 app = Flask(__name__)
 # Photos of the calibration card come straight from phones, a few MB each
@@ -66,7 +70,10 @@ def inject_current_photo():
         # The configured server rather than my.immich.app, so the link opens the
         # web UI on the LAN instead of needing an internet round trip
         'link': immich.photo_link(state.last_photo['asset_id']),
-        'shown_at': shown_at.strftime('%Y-%m-%d %H:%M') if shown_at else '',
+        # Kept with its offset, so a new time zone shows it in the new one
+        'shown_at': shown_at.astimezone().strftime('%Y-%m-%d %H:%M') if shown_at else '',
+        # The photo source it came from, named as sources.describe() does
+        'source': state.last_photo.get('source'),
     }}
 
 def _no_store(response):
@@ -107,74 +114,191 @@ def settings():
     def render(error=None):
         return render_template('settings.html',
                                config=config.current,
+                               settings=_flat_settings(),
                                defaults=_flat_defaults(),
                                battery_voltage=voltage,
                                battery_percentage=percentage,
+                               timezones=config.zone_groups(config.immich().get('timezone') or ''),
+                               container_zone=config.container_zone(),
                                error=error)
 
     if request.method != 'POST':
         return render()
 
-    # Field name -> how to read it. Anything absent is treated as text.
-    number = {'rotation': int, 'enhanced': float, 'contrast': float, 'strength': float,
-              'cc_strength': float, 'cc_chroma': float, 'cc_warmth': float, 'cc_tint': float,
-              'sleep_start_hour': int, 'sleep_start_minute': int,
-              'sleep_end_hour': int, 'sleep_end_minute': int, 'wakeup_interval': int,
-              'battery_threshold': int, 'min_interval_hours': int}
-    boolean = {'enabled'}
-    # Tick boxes: an unticked box is simply absent from the form, so its absence
-    # has to mean False rather than "unchanged"
-    checkbox = {'use_telegram', 'use_line'}
+    # The page sends JSON: photo sources are lists of objects, which a form
+    # cannot carry. A plain form post still works for everything else.
+    if request.is_json:
+        try:
+            submitted = _settings_from_json(request.get_json(silent=True))
+        except ValueError as error:
+            return _no_store(jsonify({'error': str(error)})), 400
+        problem = _check_settings(submitted)
+        if problem:
+            return _no_store(jsonify({'error': problem})), 400
+        try:
+            _store_settings(submitted)
+        except Exception as error:
+            return _no_store(jsonify({'error': f"Error saving configuration: {error}"})), 500
+        return _no_store(jsonify({'saved': True}))
 
     submitted = {}
     for section in config.sections():
         live = config.current[section]
         submitted[section] = {}
         for key, previous in live.items():
-            if key in checkbox:
+            if key in SOURCE_FIELDS:
+                # Not in a form: kept as they are
+                submitted[section][key] = previous
+                continue
+            if key in CHECKBOX_FIELDS:
+                # An unticked box is simply absent from the form, so its
+                # absence has to mean False rather than "unchanged"
                 submitted[section][key] = key in request.form
                 continue
-            if key in boolean:
+            if key in BOOLEAN_FIELDS:
                 # A select rather than a checkbox, because an unchecked checkbox
                 # is simply absent from the form and would look like "unchanged"
                 submitted[section][key] = request.form.get(key, str(previous)) == 'true'
                 continue
             raw = request.form.get(key, previous)
             try:
-                submitted[section][key] = number[key](raw) if key in number else raw
+                submitted[section][key] = NUMBER_FIELDS[key](raw) if key in NUMBER_FIELDS else raw
             except (TypeError, ValueError):
                 return render(error=f"'{key}' is not a valid number")
             # float() also reads 'nan' and 'inf', which no comparison catches
-            if key in number and not math.isfinite(submitted[section][key]):
+            if key in NUMBER_FIELDS and not math.isfinite(submitted[section][key]):
                 return render(error=f"'{key}' is not a valid number")
 
-    if submitted['immich']['rotation'] not in [0, 90, 180, 270]:
-        return render(error="Rotation must be 0, 90, 180, or 270 degrees")
-    if submitted['immich'].get('dither_mode') not in DITHER_MODES:
-        return render(error="Unknown dithering method")
-    for key, (low, high) in CC_RANGES.items():
-        submitted['immich'][key] = min(max(submitted['immich'][key], low), high)
-
+    problem = _check_settings(submitted)
+    if problem:
+        return render(error=problem)
     try:
-        config.write_file(submitted)
+        _store_settings(submitted)
     except Exception as error:
         return render(error=f"Error saving configuration: {error}")
+    return redirect(url_for('settings'))
 
-    # Record only the fields that actually moved, so the log stays useful
+# Field name -> how to read it. Anything else is text.
+NUMBER_FIELDS = {'rotation': int, 'enhanced': float, 'contrast': float, 'strength': float,
+                 'cc_strength': float, 'cc_chroma': float, 'cc_warmth': float, 'cc_tint': float,
+                 'sleep_start_hour': int, 'sleep_start_minute': int,
+                 'sleep_end_hour': int, 'sleep_end_minute': int, 'wakeup_interval': int,
+                 'battery_threshold': int, 'min_interval_hours': int}
+BOOLEAN_FIELDS = {'enabled'}
+CHECKBOX_FIELDS = {'use_telegram', 'use_line'}
+# Checked by epf/sources.py rather than read as text
+SOURCE_FIELDS = ('sources',) + sources.SHARED_KEYS
+# The sliders' ranges, which a hand-made request is held to as well
+SLIDER_RANGES = {'enhanced': (0.0, 2.0), 'contrast': (0.0, 2.0), 'strength': (0.0, 1.0)}
+
+def _flat_settings():
+    """ Every live setting in one flat dict, as the page keeps them: the names are unique across sections """
+    flat = {}
+    for values in config.current.values():
+        flat.update(values)
+    return flat
+
+def _settings_from_json(payload):
+    """
+    The settings to store, from the page's JSON: one flat object like
+    _flat_settings(). A field it leaves out keeps its value. Raises ValueError
+    naming the field at fault.
+    """
+    if not isinstance(payload, dict):
+        raise ValueError("Expected a JSON object")
+    submitted = {}
+    for section in config.sections():
+        values = {}
+        for key, previous in config.current[section].items():
+            if key in SOURCE_FIELDS:
+                continue
+            raw = payload.get(key, previous)
+            if key in BOOLEAN_FIELDS or key in CHECKBOX_FIELDS:
+                values[key] = raw if isinstance(raw, bool) else str(raw).lower() == 'true'
+            elif key in NUMBER_FIELDS:
+                try:
+                    value = NUMBER_FIELDS[key](raw)
+                except (TypeError, ValueError):
+                    raise ValueError(f"'{key}' is not a valid number")
+                if not math.isfinite(value):
+                    raise ValueError(f"'{key}' is not a valid number")
+                values[key] = value
+            else:
+                if raw is None:
+                    raw = ''
+                if not isinstance(raw, (str, int, float)) or isinstance(raw, bool):
+                    raise ValueError(f"'{key}' must be text")
+                values[key] = str(raw).strip()
+        submitted[section] = values
+    try:
+        submitted['immich']['sources'] = sources.clean_sources(
+            payload.get('sources', config.immich().get('sources')))
+        submitted['immich'].update(sources.clean_shared(payload, config.immich()))
+    except sources.Invalid as error:
+        raise ValueError(str(error))
+    return submitted
+
+def _check_settings(submitted):
+    """
+    What the page cannot send but a hand-made request could: the error to
+    report, or None. Values a slider bounds are clamped rather than refused.
+    """
+    values = submitted['immich']
+    if values['rotation'] not in [0, 90, 180, 270]:
+        return "Rotation must be 0, 90, 180, or 270 degrees"
+    if values.get('dither_mode') not in DITHER_MODES:
+        return "Unknown dithering method"
+    if values.get('display_mode') not in ('fit', 'fill'):
+        return "Unknown display mode"
+    if values.get('image_order') not in ('random', 'newest'):
+        return "Unknown photo order"
+    for key, (low, high) in list(CC_RANGES.items()) + list(SLIDER_RANGES.items()):
+        values[key] = min(max(values[key], low), high)
+    for key, high in (('sleep_start_hour', 23), ('sleep_end_hour', 23),
+                      ('sleep_start_minute', 59), ('sleep_end_minute', 59)):
+        if not 0 <= values[key] <= high:
+            return f"'{key}' is out of range"
+    if not 1 <= values['wakeup_interval'] <= 1440:
+        return "'wakeup_interval' is out of range"
+    if values.get('timezone') and values['timezone'] not in config.zone_names():
+        return f"Unknown time zone '{values['timezone']}'"
+    notify_values = submitted['notify']
+    if not 1 <= notify_values['battery_threshold'] <= 100:
+        return "'battery_threshold' is out of range"
+    if not 1 <= notify_values['min_interval_hours'] <= 168:
+        return "'min_interval_hours' is out of range"
+    return None
+
+def _store_settings(submitted):
+    """ Write, adopt and log checked settings. Raises when config.yaml cannot be written. """
+    # Record only the fields that actually moved, so the log stays useful; a
+    # list (the sources, the people or albums left out) is recorded by length.
+    # Compared before the file is written: the watcher reloads it on a thread
+    # and may have adopted the new values already, leaving nothing to record.
     changes = {}
     for section, values in submitted.items():
         for key, value in values.items():
-            if config.current[section].get(key) != value:
-                changes[key] = [config.current[section].get(key), value]
+            old = config.current[section].get(key)
+            if old != value:
+                if isinstance(value, list) or isinstance(old, list):
+                    changes[key] = [len(old or []), len(value or [])]
+                else:
+                    changes[key] = [old, value]
 
+    config.write_file(submitted)
     config.apply(submitted)
     eventlog.record('settings_saved', ip=eventlog.client_ip(), changes=changes or None)
 
-    # A new look or album makes the prepared image stale; prepare again
+    # A source removed or with new conditions starts a new history; drop the
+    # ones nothing uses any more. Only from a saved list: until one is saved
+    # the album stands in, and its history stays.
+    saved_sources = submitted['immich'].get('sources') or []
+    if saved_sources:
+        tracking.keep_sources({sources.history_key(source) for source in saved_sources})
+
+    # A new look or source makes the prepared image stale; prepare again
     state.clear_rendered()
     start_preparing()
-
-    return redirect(url_for('settings'))
 
 @app.route('/')
 def index():
@@ -192,7 +316,8 @@ def status():
     """
     # The device is silent between wake-ups, so "connected" can only mean
     # "checked in recently enough", measured against its own wake-up interval.
-    last_seen = (datetime.fromtimestamp(state.battery['updated'])
+    # Compared with their offsets, as the time zone may have changed since.
+    last_seen = (datetime.fromtimestamp(state.battery['updated']).astimezone()
                  if state.battery['updated'] else None)
     shown_at = state.last_photo['shown_at']
     if shown_at and (last_seen is None or shown_at > last_seen):
@@ -201,14 +326,19 @@ def status():
     if last_seen is None:
         frame = {'state': 'unknown', 'code': 'never', 'minutes_ago': None}
     else:
-        minutes_ago = max(0, int((datetime.now() - last_seen).total_seconds() // 60))
+        minutes_ago = max(0, int((datetime.now().astimezone() - last_seen).total_seconds() // 60))
         interval = int(config.immich()['wakeup_interval'])
         frame = {
             'state': 'ok' if minutes_ago <= interval * 2 else 'warn',
             'code': 'seen',
             'minutes_ago': minutes_ago,
-            'last_seen': last_seen.strftime('%Y-%m-%d %H:%M'),
+            'last_seen': last_seen.astimezone().strftime('%Y-%m-%d %H:%M'),
         }
+
+    # When it will look again, as /sleep would answer it now
+    upcoming = next_wakeup_time(datetime.now())
+    frame['next_wakeup'] = upcoming.strftime('%H:%M')
+    frame['next_wakeup_tomorrow'] = upcoming.date() > datetime.now().date()
 
     voltage = _fresh_battery()
     return _no_store(jsonify({
@@ -314,9 +444,9 @@ def clear_log():
     eventlog.record('log_cleared', ip=eventlog.client_ip())
     return _no_store(jsonify({'cleared': True}))
 
-def _serve_thumbnail(asset_id):
+def _serve_thumbnail(asset_id, size='preview'):
     try:
-        content, content_type = immich.fetch_thumbnail(asset_id)
+        content, content_type = immich.fetch_thumbnail(asset_id, size)
     except immich.ImmichError as error:
         return _no_store(jsonify({"error": error.message})), error.status
     return _no_store(send_file(io.BytesIO(content), mimetype=content_type))
@@ -339,17 +469,19 @@ def preview_next():
 def upcoming_photo():
     """
     What the frame will show next. GET chooses one only if none is remembered;
-    POST always picks again, which is what the "swap" button uses.
+    POST always picks again, which is what the "swap" button uses: the photo
+    it replaces is passed over until the frame has taken one.
     """
-    album = config.immich()['album']
     try:
-        # Wait for a preparation already under way rather than choosing a second
-        # photo in parallel and overwriting the one it is rendering
-        with _prepare_lock:
-            needs_choice = request.method == 'POST' or not state.next_photo['asset'] \
-                or state.next_photo['album'] != album
+        # One choice at a time, but never waiting for a render: that takes
+        # seconds, and a swap during it only makes its result stale
+        with _choose_lock:
+            needs_choice = (request.method == 'POST' or not state.next_photo['asset']
+                            or state.next_photo['signature'] != sources.signature())
+            if request.method == 'POST':
+                sources.pass_over()
             if needs_choice:
-                immich.refresh_next_photo()
+                sources.choose_next()
         if needs_choice:
             start_preparing()
     except immich.ImmichError as error:
@@ -361,16 +493,344 @@ def upcoming_photo():
         return _no_store(jsonify({"error": "No photo could be chosen"})), 404
 
     if request.method == 'POST':
-        eventlog.record('photo_swapped', ip=eventlog.client_ip(),
-                        asset_id=asset['id'], album=album)
+        eventlog.record('photo_swapped', ip=eventlog.client_ip(), asset_id=asset['id'],
+                        album=state.next_photo['album'], source=state.next_photo['source'])
 
     return _no_store(jsonify({
         'asset_id': asset['id'],
         'link': immich.photo_link(asset['id']),
         'taken_at': immich.taken_at_text(asset),
+        # Which photo source it comes from (Immich 3.2 or later), else None
+        'source': state.next_photo['source'],
         # Whether the packed image is already waiting for the frame
         'prepared': bool(state.next_photo['rendered']),
     }))
+
+# --------------------------------------------------- photo sources, for the page
+
+# What the page needs to do its work in each mode: album mode reads albums and
+# downloads photos; photo sources also count them, list people and read memories
+ALBUM_PERMISSIONS = ['album.read', 'asset.read', 'asset.view', 'asset.download']
+SOURCES_PERMISSIONS = ['asset.statistics', 'person.read', 'memory.read']
+# How long the people list and the places are reused before Immich is asked again
+LISTS_TTL = 600
+# Sample thumbnails handed to the page stay viewable this long
+ISSUED_TTL = 3600
+ISSUED_KEPT = 400
+# People shown without a name, at most: the named ones come first
+UNNAMED_SHOWN = 120
+
+_lists = {'people': None, 'places': None}
+_lists_lock = threading.Lock()
+
+def _json_body():
+    body = request.get_json(silent=True)
+    return body if isinstance(body, dict) else {}
+
+def _version_text(caps):
+    return '.'.join(str(part) for part in caps['version']) if caps['version'] else None
+
+def _cached_list(name, build):
+    """ One of the lists the page asks for, rebuilt from Immich at most every LISTS_TTL """
+    url = immich.base_url()
+    now = time.monotonic()
+    with _lists_lock:
+        hit = _lists[name]
+        if hit and hit['url'] == url and now - hit['at'] < LISTS_TTL:
+            return hit['value']
+    value = build()
+    with _lists_lock:
+        _lists[name] = {'url': url, 'at': now, 'value': value}
+    return value
+
+def _people_with_counts():
+    """
+    The people for the page's picker: named ones first, by how many photos
+    they are in, then the unnamed in Immich's order. Ids and counts only:
+    names never leave the server.
+    """
+    people = immich.list_people()
+    named = [person for person in people if person['named']]
+    base = {'type': {'eq': 'IMAGE'}, 'visibility': {'eq': 'timeline'}}
+
+    def count_one(person):
+        try:
+            return immich.count_assets(dict(base, personIds={'any': [person['id']]}))
+        except immich.ImmichError:
+            return None
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        counts = list(pool.map(count_one, named))
+    named = [dict(person, count=total) for person, total in zip(named, counts)]
+    named.sort(key=lambda person: -(person['count'] or 0))
+    unnamed = [dict(person, count=None) for person in people if not person['named']]
+    return {'people': named + unnamed[:UNNAMED_SHOWN], 'unnamed_total': len(unnamed)}
+
+def _issue_thumbnails(asset_ids):
+    """ Let the page fetch these assets' thumbnails for a while: they were picked here, not named by it """
+    now = time.time()
+    for asset_id in asset_ids:
+        state.issued_thumbnails[asset_id] = now
+    if len(state.issued_thumbnails) > ISSUED_KEPT:
+        for stale in sorted(state.issued_thumbnails, key=state.issued_thumbnails.get)[:-ISSUED_KEPT]:
+            del state.issued_thumbnails[stale]
+
+def _request_settings(body):
+    """ The live settings with the shared source settings the page has not saved yet """
+    settings = dict(config.immich())
+    settings.update(sources.clean_shared(body.get('shared'), config.immich()))
+    return settings
+
+@app.route('/immich/info')
+def immich_info():
+    """
+    Which Immich this is, the mode it puts the page in, and whether the API key
+    can do what that mode needs. ?refresh=1 asks Immich again at once.
+    """
+    caps = immich.capabilities(refresh=request.args.get('refresh') == '1')
+    permissions = caps['permissions']
+    needed = ALBUM_PERMISSIONS + (SOURCES_PERMISSIONS if caps['sources'] else [])
+    missing = None
+    if permissions is not None:
+        missing = [] if 'all' in permissions else [name for name in needed if name not in permissions]
+    payload = {
+        'reachable': caps['reachable'],
+        'version': _version_text(caps),
+        'mode': 'sources' if caps['sources'] else 'album',
+        'faces': caps['faces'],
+        'smart': caps['smart'],
+        'permissions': {'known': permissions is not None,
+                        'all': bool(permissions and 'all' in permissions),
+                        'needed': needed, 'missing': missing},
+    }
+    # Until any are saved, the album stands in as the one source; the page
+    # shows it as such, so saving keeps it rather than dropping it
+    if caps['sources']:
+        payload['sources'] = sources.effective_sources(config.immich())
+    return _no_store(jsonify(payload))
+
+@app.route('/immich/albums')
+def immich_albums():
+    """
+    The albums the key can see, by name. Always asked of Immich, never from
+    the list kept for choosing photos: whoever opens this page has often just
+    made the album they are looking for. One quick request, which /status
+    makes on every page load anyway.
+    """
+    try:
+        listed = sources.albums(refresh=True)
+    except immich.ImmichError as error:
+        return _no_store(jsonify({'error': error.message})), error.status
+    return _no_store(jsonify({'albums': sorted(listed, key=lambda album: album['name'].lower())}))
+
+@app.route('/immich/people')
+def immich_people():
+    """ The people Immich recognised, without names: [{'id', 'named', 'count'}] """
+    try:
+        payload = _cached_list('people', _people_with_counts)
+    except immich.ImmichError as error:
+        return _no_store(jsonify({'error': error.message})), error.status
+    return _no_store(jsonify(payload))
+
+@app.route('/immich/people/<person_id>/thumbnail')
+def immich_person_thumbnail(person_id):
+    """ A person's face, for people the server listed or the settings name: nobody else """
+    with _lists_lock:
+        listed = (_lists['people'] or {}).get('value') or {}
+    known = {person['id'] for person in listed.get('people', [])}
+    settings_now = config.immich()
+    known.update(settings_now.get('exclude_people') or [])
+    for source in settings_now.get('sources') or []:
+        for condition in [source] + list(source.get('also') or []):
+            known.update(condition.get('people') or [])
+            known.update(condition.get('exclude_people') or [])
+    if person_id not in known:
+        return _no_store(jsonify({'error': 'unknown person'})), 404
+    try:
+        content, content_type = immich.fetch_person_thumbnail(person_id)
+    except immich.ImmichError as error:
+        return _no_store(jsonify({'error': error.message})), error.status
+    response = send_file(io.BytesIO(content), mimetype=content_type)
+    response.headers['Cache-Control'] = 'private, max-age=3600'
+    return response
+
+@app.route('/immich/places')
+def immich_places():
+    """ The countries and cities that occur in the library """
+    def build():
+        return {'countries': immich.place_names('country'), 'cities': immich.place_names('city')}
+    try:
+        payload = _cached_list('places', build)
+    except immich.ImmichError as error:
+        return _no_store(jsonify({'error': error.message})), error.status
+    return _no_store(jsonify(payload))
+
+@app.route('/sources/preview', methods=['POST'])
+def preview_source():
+    """
+    How many photos a source being edited has, with six random ones as
+    samples. Takes {'source', 'shared'}: neither needs saving first.
+    """
+    body = _json_body()
+    try:
+        source = sources.clean_source(body.get('source'))
+        settings_now = _request_settings(body)
+    except sources.Invalid as error:
+        return _no_store(jsonify({'error': 'invalid', 'detail': str(error)})), 400
+    try:
+        search_filter = sources.source_filter(source, settings_now)
+        # None: memories on a day without any, or conditions that rule each other out
+        total = immich.count_assets(search_filter) if search_filter else 0
+        samples = [asset['id'] for asset in immich.random_assets(search_filter, 6)] if total else []
+    except immich.ImmichError as error:
+        return _no_store(jsonify({'error': error.message})), error.status
+    _issue_thumbnails(samples)
+    return _no_store(jsonify({'count': total, 'samples': samples}))
+
+@app.route('/sources/counts', methods=['POST'])
+def count_sources():
+    """
+    The photo count of each source in {'sources', 'shared'}, saved or not, and
+    of this day in earlier years, which the page shows by its weight setting.
+    """
+    body = _json_body()
+    try:
+        listed = sources.clean_sources(body.get('sources'))
+        settings_now = _request_settings(body)
+    except sources.Invalid as error:
+        return _no_store(jsonify({'error': 'invalid', 'detail': str(error)})), 400
+    today = {'id': 'today', 'type': 'on_this_day', 'window': 'day', 'years': 'all'}
+
+    def count_one(source):
+        try:
+            return sources.count(source, settings_now)
+        except immich.ImmichError:
+            return None
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        totals = list(pool.map(count_one, listed + [today]))
+    return _no_store(jsonify({'counts': {source['id']: total for source, total in zip(listed, totals)},
+                              'on_this_day_today': totals[-1]}))
+
+@app.route('/sources/thumbnail/<asset_id>')
+def source_thumbnail(asset_id):
+    """ A sample photo's thumbnail, if the server handed it out as one lately """
+    issued = state.issued_thumbnails.get(asset_id)
+    if not issued or time.time() - issued > ISSUED_TTL:
+        return _no_store(jsonify({'error': 'not a sample'})), 404
+    # Six of them per look in the editor: Immich's small size, not the preview
+    return _serve_thumbnail(asset_id, 'thumbnail')
+
+# ----------------------------------------------------- the settings preview
+
+# The settings the preview can be asked to try before they are saved
+PREVIEW_KEYS = ('rotation', 'display_mode', 'dither_mode', 'enhanced', 'contrast', 'strength',
+                'cc_strength', 'cc_chroma', 'cc_warmth', 'cc_tint')
+# The originals are kept at most this large for the preview: enough for an
+# 800 x 480 crop of anything but a panorama, and quick to redo
+PREVIEW_SOURCE_SIZE = 1600
+_preview_lock = threading.Lock()
+
+def _preview_settings(overrides):
+    """ The live settings with the preview's unsaved ones. Raises ValueError. """
+    settings_now = dict(config.immich())
+    for key in PREVIEW_KEYS:
+        if key not in overrides:
+            continue
+        value = overrides[key]
+        if key == 'rotation':
+            value = int(value)
+            if value not in (0, 90, 180, 270):
+                raise ValueError('rotation')
+        elif key == 'display_mode':
+            if value not in ('fit', 'fill'):
+                raise ValueError('display_mode')
+        elif key == 'dither_mode':
+            if value not in DITHER_MODES:
+                raise ValueError('dither_mode')
+        else:
+            value = float(value)
+            if not math.isfinite(value):
+                raise ValueError(key)
+            low, high = CC_RANGES.get(key) or SLIDER_RANGES[key]
+            value = min(max(value, low), high)
+        settings_now[key] = value
+    return settings_now
+
+def _preview_source(asset_id, original_path):
+    """ The photo decoded, turned upright and made smaller, kept for the photo on the frame and the next one """
+    image = state.preview_sources.get(asset_id)
+    if image is not None:
+        return image
+    original = immich.fetch_original(asset_id)
+    try:
+        image = imaging.open_asset(io.BytesIO(original), original_path)
+    except Exception:
+        image = imaging.open_preview(io.BytesIO(immich.fetch_thumbnail(asset_id)[0]))
+    image = ImageOps.exif_transpose(image).convert('RGB')
+    image.thumbnail((PREVIEW_SOURCE_SIZE, PREVIEW_SOURCE_SIZE), Image.LANCZOS)
+    keep = {state.last_photo['asset_id'], (state.next_photo['asset'] or {}).get('id')}
+    for stale in [key for key in state.preview_sources if key not in keep]:
+        del state.preview_sources[stale]
+    state.preview_sources[asset_id] = image
+    return image
+
+@app.route('/preview/render', methods=['POST'])
+def render_preview():
+    """
+    The photo on the frame or the next one, processed with settings that need
+    not be saved yet, as the settings page's preview. {'which': 'current' or
+    'next', 'view': 'photo' (cropped and enhanced, before dithering) or
+    'panel' (dithered, in the panel's calibrated colours), 'settings': {...}}.
+    Only those two photos: the page cannot ask for any other.
+    """
+    body = _json_body()
+    which = body.get('which')
+    view = 'photo' if body.get('view') == 'photo' else 'panel'
+    if which == 'current':
+        asset_id, original_path = state.last_photo['asset_id'], state.last_photo.get('original_path')
+    elif which == 'next':
+        asset = state.next_photo['asset'] or {}
+        asset_id, original_path = asset.get('id'), asset.get('originalPath')
+    else:
+        return _no_store(jsonify({'error': "'which' must be current or next"})), 400
+    if not asset_id:
+        return _no_store(jsonify({'error': 'no such photo yet'})), 404
+    try:
+        settings_now = _preview_settings(body.get('settings') or {})
+    except (TypeError, ValueError) as error:
+        return _no_store(jsonify({'error': f"bad setting {error}"})), 400
+
+    dither_mode = settings_now['dither_mode'] if settings_now.get('dither_mode') in DITHER_MODES else 'classic'
+    try:
+        # One at a time: each takes a second or more, and a new colour
+        # correction builds its table first (several seconds)
+        with _preview_lock:
+            image = _preview_source(asset_id, original_path)
+            args = processing_args(settings_now, dither_mode)
+            if view == 'photo':
+                shown = imaging.prepare_for_panel(image, args['rotation'], args['display_mode'],
+                                                  args['enhanced'], args['contrast'])
+            else:
+                bmp = imaging.scale_img_in_memory(image, **args)
+                pixels = np.asarray(Image.open(bmp).convert('RGB'), dtype=np.int32)
+                pure = np.asarray(dither.PURE8, dtype=np.int32)
+                indices = np.argmin(((pixels[:, :, None, :] - pure[None, None]) ** 2).sum(-1), -1)
+                inks = np.asarray(calibration.current()['palette'], dtype=np.uint8)
+                shown = Image.fromarray(inks[indices])
+            shown = imaging.as_hung(shown, args['rotation'])
+    except immich.ImmichError as error:
+        return _no_store(jsonify({'error': error.message})), error.status
+
+    buffer = io.BytesIO()
+    if view == 'photo':
+        shown.save(buffer, 'JPEG', quality=85)
+        mimetype = 'image/jpeg'
+    else:
+        shown.save(buffer, 'PNG')
+        mimetype = 'image/png'
+    buffer.seek(0)
+    return _no_store(send_file(buffer, mimetype=mimetype))
 
 # ------------------------------------------------ preparing the next photo
 
@@ -409,6 +869,34 @@ def render_settings():
     used['calibration'] = calibration.version()
     return used
 
+def processing_args(settings, dither_mode):
+    """
+    scale_img_in_memory's keyword arguments for these settings and this dither:
+    one place, so the frame's picture and the settings page's preview of it
+    cannot drift apart.
+    """
+    settings_now = dict(settings)
+    panel_palette = None
+    dot_gain = None
+    correction = None
+    if dither_mode == 'classic_cc':
+        # The correction table is built from the panel's calibration
+        measured = calibration.current()
+        panel_palette = measured['palette']
+        dot_gain = measured['dot_gain']
+        # The correction table looks after colour, so classic's saturation
+        # boost fades out as the correction comes in: at 0% this is classic.
+        # Contrast and strength apply as set.
+        share = cc_setting(settings_now, 'cc_strength')
+        settings_now['enhanced'] = 1.0 + (1.0 - share) * (settings_now['enhanced'] - 1.0)
+        correction = {'strength': share, 'chroma': cc_setting(settings_now, 'cc_chroma'),
+                      'warmth': cc_setting(settings_now, 'cc_warmth'),
+                      'tint': cc_setting(settings_now, 'cc_tint')}
+    return {'rotation': settings_now['rotation'], 'display_mode': settings_now['display_mode'],
+            'enhanced': settings_now['enhanced'], 'contrast': settings_now['contrast'],
+            'strength': settings_now['strength'], 'dither_mode': dither_mode,
+            'panel_palette': panel_palette, 'dot_gain': dot_gain, 'correction': correction}
+
 def render_asset(selected, dither_mode='classic'):
     """
     Fetch, process and pack one asset for the panel, with the given dither.
@@ -446,68 +934,40 @@ def render_asset(selected, dither_mode='classic'):
             raise error
     lap('decode_ms')
 
-    settings_now = dict(config.immich())
-    panel_palette = None
-    dot_gain = None
-    correction = None
-    if dither_mode == 'classic_cc':
-        # The correction table is built from the panel's calibration
-        measured = calibration.current()
-        panel_palette = measured['palette']
-        dot_gain = measured['dot_gain']
-        # The correction table looks after colour, so classic's saturation
-        # boost fades out as the correction comes in: at 0% this is classic.
-        # Contrast and strength apply as set.
-        share = cc_setting(settings_now, 'cc_strength')
-        settings_now['enhanced'] = 1.0 + (1.0 - share) * (settings_now['enhanced'] - 1.0)
-        correction = {'strength': share, 'chroma': cc_setting(settings_now, 'cc_chroma'),
-                      'warmth': cc_setting(settings_now, 'cc_warmth'),
-                      'tint': cc_setting(settings_now, 'cc_tint')}
-    processed = imaging.scale_img_in_memory(
-        image,
-        rotation=settings_now['rotation'],
-        display_mode=settings_now['display_mode'],
-        enhanced=settings_now['enhanced'],
-        contrast=settings_now['contrast'],
-        strength=settings_now['strength'],
-        dither_mode=dither_mode,
-        panel_palette=panel_palette,
-        dot_gain=dot_gain,
-        correction=correction,
-    )
+    processed = imaging.scale_img_in_memory(image, **processing_args(config.immich(), dither_mode))
     lap('process_ms')
     c_code = imaging.pack_bmp_for_panel(processed)
     lap('pack_ms')
     return c_code, timing, fallback
 
-_prepare_lock = threading.Lock()
+# Choosing the next photo (quick) is done under _choose_lock, rendering it
+# (seconds) under _render_lock, so a swap never waits for a render. A render
+# is kept only if the photo and the settings are still the ones it used.
+_choose_lock = threading.Lock()
+_render_lock = threading.Lock()
+# Set by start_preparing(). A thread that finds a render under way leaves the
+# work to the thread rendering, which looks at this again once it is done.
+_prepare_wanted = threading.Event()
 
-def prepare_next_photo():
-    """
-    Choose the next photo if none is remembered, then render it, so /download
-    can answer from memory. Listing a large album takes around ten seconds and
-    rendering one or two more, and the frame otherwise spends all of it awake
-    with the radio on. Runs on a thread and never raises; one run at a time.
-    """
-    if not _prepare_lock.acquire(blocking=False):
-        return
-    try:
-        # A swap or a settings change while rendering makes the result stale,
-        # so go round again rather than leave nothing prepared.
-        for _ in range(3):
-            settings_now = config.immich()
-            album = settings_now['album']
-            if not settings_now['url'] or not album:
-                return
-            if not state.next_photo['asset'] or state.next_photo['album'] != album:
-                immich.refresh_next_photo()
+def _prepare_round():
+    # A settings change while rendering makes the result stale, so go round
+    # again rather than leave nothing prepared
+    for _ in range(3):
+        if not sources.configured():
+            return
+        with _choose_lock:
+            if not state.next_photo['asset'] or state.next_photo['signature'] != sources.signature():
+                sources.choose_next()
             asset = state.next_photo['asset']
             if not asset or state.next_photo['rendered']:
                 return
 
-            settings_used = render_settings()
-            c_code, timing, fallback = render_asset(asset, settings_used['dither'])
-            if state.next_photo['asset'] is asset and settings_used == render_settings():
+        settings_used = render_settings()
+        c_code, timing, fallback = render_asset(asset, settings_used['dither'])
+        with _choose_lock:
+            if state.next_photo['asset'] is not asset:
+                return  # swapped meanwhile: the swap asked for another round
+            if settings_used == render_settings():
                 state.next_photo['rendered'] = {
                     'asset_id': asset['id'],
                     'c_code': c_code.getvalue(),
@@ -518,13 +978,28 @@ def prepare_next_photo():
                 total = sum(value for key, value in timing.items() if key.endswith('_ms'))
                 print(f"Prepared next photo {asset['id']} in {total} ms")
                 return
-    except Exception as error:
-        # Only a convenience: the next /download renders on the spot instead
-        print(f"Could not prepare the next photo: {error}")
-    finally:
-        _prepare_lock.release()
+
+def prepare_next_photo():
+    """
+    Choose the next photo if none is remembered, then render it, so /download
+    can answer from memory. Listing a large album takes around ten seconds and
+    rendering one or two more, and the frame otherwise spends all of it awake
+    with the radio on. Runs on a thread and never raises; one render at a time.
+    """
+    while _prepare_wanted.is_set():
+        if not _render_lock.acquire(blocking=False):
+            return
+        try:
+            _prepare_wanted.clear()
+            _prepare_round()
+        except Exception as error:
+            # Only a convenience: the next /download renders on the spot instead
+            print(f"Could not prepare the next photo: {error}")
+        finally:
+            _render_lock.release()
 
 def start_preparing():
+    _prepare_wanted.set()
     threading.Thread(target=prepare_next_photo, daemon=True).start()
 
 # ------------------------------------------------- the contract with the frame
@@ -629,9 +1104,8 @@ def process_and_download():
         return send_file(card, mimetype='text/plain', as_attachment=True,
                          download_name='calibration.c')
 
-    album = config.immich()['album']
-    if not config.immich()['url'] or not album:
-        message = "Immich URL or Album not configured"
+    if not sources.configured():
+        message = "Immich URL, album or photo sources not configured"
         eventlog.record('error', where='download', message=message, ip=eventlog.client_ip())
         return jsonify({"error": message}), 500
 
@@ -653,21 +1127,19 @@ def process_and_download():
 
         # Use the photo already chosen for this wake-up when there is one, so the
         # frame gets exactly what the settings page was showing as "next".
-        rendered = None
         dither_used = next_dither()
-        if state.next_photo['asset'] and state.next_photo['album'] == album:
-            selected = state.next_photo['asset']
-            albumid = state.next_photo['album_id']
-            rendered = state.next_photo['rendered']
-        else:
-            albumid = immich.resolve_album_id()
-            selected = immich.select_asset(immich.list_album_assets(albumid))
-
-        # Handed over, so it is no longer "next"
-        state.clear_next_photo()
+        with _choose_lock:
+            if not state.next_photo['asset'] or state.next_photo['signature'] != sources.signature():
+                sources.choose_next()
+            choice = dict(state.next_photo)
+            # Handed over, so it is no longer "next"
+            state.clear_next_photo()
+        selected = choice['asset']
+        albumid = choice['album_id']
+        rendered = choice['rendered']
 
         asset_id = selected['id']
-        tracking.mark_shown(asset_id)
+        sources.mark_shown(selected, choice['source_key'])
         lap('select_ms')
 
         # Prepared on a thread after the previous hand-over; good to send
@@ -682,18 +1154,23 @@ def process_and_download():
             timing.update(render_timing)
             timing['prerendered'] = False
 
-        state.last_photo.update({'asset_id': asset_id, 'shown_at': datetime.now(),
-                                 'taken_at': immich.taken_at_text(selected)})
+        state.last_photo.update({'asset_id': asset_id, 'shown_at': datetime.now().astimezone(),
+                                 'taken_at': immich.taken_at_text(selected),
+                                 'original_path': selected.get('originalPath'),
+                                 'source': choice['source']})
 
         response = send_file(c_code, mimetype='text/plain', as_attachment=True,
                              download_name=f"image_{asset_id}.c")
-        # Deep link the firmware writes to the ST25DV NFC tag (Arduino/nfc_writer.cpp)
-        response.headers['X-Photo-Url'] = \
-            f"https://my.immich.app/albums/{albumid}/photos/{asset_id}"
+        # Deep link the firmware writes to the ST25DV NFC tag (Arduino/nfc_writer.cpp).
+        # A photo from the sources belongs to no one album.
+        response.headers['X-Photo-Url'] = (
+            f"https://my.immich.app/albums/{albumid}/photos/{asset_id}" if albumid
+            else f"https://my.immich.app/photos/{asset_id}")
 
         # MAC and signal strength are only here if the firmware sends them: HTTP
         # carries no MAC and the container cannot read the LAN's ARP table.
-        eventlog.record('checkin', ip=eventlog.client_ip(), asset_id=asset_id, album=album,
+        eventlog.record('checkin', ip=eventlog.client_ip(), asset_id=asset_id,
+                        album=choice['album'], source=choice['source'],
                         battery_mv=int(reported_mv) if reported_mv else None,
                         battery_pct=battery.percentage(reported_mv) if reported_mv else None,
                         mac=request.headers.get('X-Device-Mac'),
@@ -731,9 +1208,27 @@ def process_and_download():
 def get_sleep_duration():
     """
     How long the frame should sleep, in milliseconds. Derived from local time, so
-    TZ has to be set or the quiet hours land at the wrong time of day.
+    the time zone (the settings page's, or TZ) has to be right or the quiet
+    hours land at the wrong time of day.
     """
     now = datetime.now()
+    next_wakeup = next_wakeup_time(now)
+    sleep_ms = int((next_wakeup - now).total_seconds() * 1000)
+
+    # Deliberately not logged: /sleep runs on every wake-up and its answer is
+    # implied by the check-in, so it only crowded out the entries that matter.
+    return jsonify({
+        "current_time": now.strftime("%Y-%m-%d %H:%M:%S"),
+        "next_wakeup": next_wakeup.strftime("%Y-%m-%d %H:%M:%S"),
+        "sleep_duration": sleep_ms,
+    })
+
+def next_wakeup_time(now):
+    """
+    When the frame wakes next if it asks now: the next whole wake-up interval
+    from midnight, or the end of the sleep window when that falls inside it,
+    and never under ten minutes away. Also shown on the settings page.
+    """
     settings_now = config.immich()
     interval = int(settings_now['wakeup_interval'])
 
@@ -774,15 +1269,7 @@ def get_sleep_duration():
         next_wakeup = next_interval(now, intervals=2)
         if sleep_start <= next_wakeup < sleep_end:
             next_wakeup = sleep_end
-        sleep_ms = int((next_wakeup - now).total_seconds() * 1000)
-
-    # Deliberately not logged: /sleep runs on every wake-up and its answer is
-    # implied by the check-in, so it only crowded out the entries that matter.
-    return jsonify({
-        "current_time": now.strftime("%Y-%m-%d %H:%M:%S"),
-        "next_wakeup": next_wakeup.strftime("%Y-%m-%d %H:%M:%S"),
-        "sleep_duration": sleep_ms,
-    })
+    return next_wakeup
 
 # -------------------------------------------------------------------- start-up
 
@@ -791,7 +1278,7 @@ def sync_time_with_ntp():
     The time according to NTP.
 
     Note this only *reports* the time: nothing sets the system clock from it, so
-    a wrong clock in the container stays wrong. TZ is what matters in practice.
+    a wrong clock in the container stays wrong. The time zone is what matters in practice.
     """
     try:
         client = ntplib.NTPClient()

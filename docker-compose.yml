@@ -28,7 +28,8 @@ services:
       IMMICH_API_KEY: ${IMMICH_API_KEY:?IMMICH_API_KEY is not set - create a .env file next to docker-compose.yml}
       # datetime.now() drives both the sleep window and the wake-up schedule, and
       # the base image has no timezone set, so without this they are evaluated in
-      # UTC and land at the wrong hours. Zone data is already in the image.
+      # UTC and land at the wrong hours. Zone data is already in the image. A
+      # time zone chosen on the settings page takes its place.
       TZ: ${TZ:-Asia/Taipei}
       # With host networking there is no port mapping: the server listens on
       # this port itself. It is the port in the frame's server URL too.

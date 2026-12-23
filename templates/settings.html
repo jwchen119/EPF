@@ -26,9 +26,9 @@
 </head>
 
 <body>
-    <div id="notification"></div>
+    <div id="notification" role="status" aria-live="polite"></div>
 
-    <header class="app-header">
+    <header class="app-header" id="appHeader">
         <div class="header-inner">
             <div class="brand">
                 <img src="{{ url_for('static', filename='icon-180.png') }}" alt="">
@@ -87,457 +87,552 @@
                 </span>
             </div>
         </div>
+        <nav class="tabs" id="tabs" data-i18n-aria-label="nav.label" aria-label="Settings">
+            <a class="tab" href="#overview" data-nav="overview" data-i18n="nav.overview">Overview</a>
+            <a class="tab" href="#sources" data-nav="sources" data-i18n="nav.sources">Photo Sources</a>
+            <a class="tab" href="#picture" data-nav="picture" data-i18n="nav.picture">Picture</a>
+            <a class="tab" href="#power" data-nav="power" data-i18n="nav.power">Power &amp; Alerts</a>
+            <a class="tab" href="#connection" data-nav="connection" data-i18n="nav.connection">Immich</a>
+            <a class="tab" href="#log" data-nav="log" data-i18n="nav.log">System Log</a>
+        </nav>
     </header>
 
-    <div class="container">
-        {% if error %}
-        <div class="error" role="alert">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
-                width="18" height="18" style="flex-shrink:0;margin-top:2px">
-                <circle cx="12" cy="12" r="9" />
-                <path d="M12 7.5v5M12 16h.01" />
-            </svg>
-            <span>{{ error }}</span>
-        </div>
-        {% endif %}
+    <div class="shell">
+        <nav class="side" data-i18n-aria-label="nav.label" aria-label="Settings">
+            <a class="nav-item" href="#overview" data-nav="overview">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="4" width="8" height="7" rx="1.5" /><rect x="13" y="4" width="8" height="4" rx="1.5" /><rect x="13" y="10" width="8" height="10" rx="1.5" /><rect x="3" y="13" width="8" height="7" rx="1.5" /></svg>
+                <span data-i18n="nav.overview">Overview</span><span class="nav-badge" id="badge-overview"></span></a>
+            <a class="nav-item" href="#sources" data-nav="sources">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="14" height="13" rx="2" /><path d="M7 4h11a3 3 0 0 1 3 3v10" /><path d="m6 17 3.5-3.5 2.5 2.5 2-2 3 3" /></svg>
+                <span data-i18n="nav.sources">Photo Sources</span><span class="nav-badge" id="badge-sources"></span></a>
+            <a class="nav-item" href="#picture" data-nav="picture">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h9M19 7h1M4 17h5M15 17h5" /><circle cx="16" cy="7" r="2.6" /><circle cx="12" cy="17" r="2.6" /></svg>
+                <span data-i18n="nav.picture">Picture</span><span class="nav-badge" id="badge-picture"></span></a>
+            <a class="nav-item" href="#power" data-nav="power">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z" /></svg>
+                <span data-i18n="nav.power">Power &amp; Alerts</span><span class="nav-badge" id="badge-power"></span></a>
+            <a class="nav-item" href="#connection" data-nav="connection">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4" width="18" height="7" rx="2" /><rect x="3" y="13" width="18" height="7" rx="2" /><path d="M7 7.5h.01M7 16.5h.01" /></svg>
+                <span data-i18n="nav.connection">Immich</span><span class="nav-badge" id="badge-connection"></span></a>
+            <a class="nav-item" href="#log" data-nav="log">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M5 3.5h14v17H5z" /><path d="M8.5 8h7M8.5 12h7M8.5 16h4" /></svg>
+                <span data-i18n="nav.log">System Log</span><span class="nav-badge" id="badge-log"></span></a>
+            <div class="side-foot">
+                <button type="button" class="reset-btn small btn-icon" onclick="showResetConfirmation()">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 12a8 8 0 1 0 2.3-5.7" /><path d="M4 5v4.5h4.5" /></svg>
+                    <span data-i18n="btn.reset">Reset to Default</span></button>
+                <p class="hint" data-i18n="hint.resetAll">Puts every setting back to its default. The panel calibration and linked services stay.</p>
+            </div>
+        </nav>
 
-        <div class="card" id="photoCard"{% if not photo %} hidden{% endif %}>
-            <div class="card-head">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
-                    stroke-linejoin="round">
-                    <rect x="3" y="4.5" width="18" height="15" rx="2.5" />
-                    <path d="M3 15.5 8.5 11l4 3.5L16 12l5 4" />
-                    <circle cx="9" cy="8.5" r="1.4" />
+        <main>
+            {% if error %}
+            <div class="error" role="alert">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
+                    width="18" height="18" style="flex-shrink:0;margin-top:2px">
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="M12 7.5v5M12 16h.01" />
                 </svg>
-                <h2 class="card-title" data-i18n="card.photos">Photos</h2>
-                <button type="button" class="log-refresh" onclick="swapNextPhoto()" data-i18n-title="photo.swap"
-                    data-i18n-aria-label="photo.swap" title="Show a different one" aria-label="Show a different one">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
-                        stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M3 7h6l3 5 3-5h3" />
-                        <path d="M18 4l3 3-3 3" />
-                        <path d="M3 17h6l3-5" />
-                        <path d="M18 14l3 3-3 3" />
-                        <path d="M15 17h6" />
-                    </svg>
-                </button>
+                <span>{{ error }}</span>
             </div>
-            <div class="photo-pair">
-                {% if photo %}
-                <div class="photo-slot">
-                    <span class="photo-label" data-i18n="card.nowShowing">Now Showing</span>
-                    <a class="photo-link" href="{{ photo.link }}" target="_blank" rel="noopener noreferrer"
-                        data-i18n-title="photo.open" title="Open in Immich">
-                        <img id="photoPreview" class="photo-preview" alt="" src="preview/original">
-                    </a>
-                    <div class="photo-facts">
-                        <span class="photo-taken">{{ photo.taken_at }}</span>
-                        <span class="photo-time"><span data-i18n="photo.sentAt">Sent</span>
-                            {{ photo.shown_at }}</span>
-                    </div>
-                </div>
-                {% endif %}
-                <div class="photo-slot" id="nextSlot" hidden>
-                    <span class="photo-label" data-i18n="card.nextUp">Up Next</span>
-                    <a class="photo-link" id="nextLink" target="_blank" rel="noopener noreferrer"
-                        data-i18n-title="photo.open" title="Open in Immich">
-                        <img id="nextPreview" class="photo-preview" alt="">
-                    </a>
-                    <div class="photo-facts">
-                        <span class="photo-taken" id="nextTaken"></span>
-                    </div>
-                </div>
-            </div>
-        </div>
+            {% endif %}
 
+            <form id="settingsForm" onsubmit="event.preventDefault()" novalidate>
 
-        <form id="settingsForm" method="POST" onsubmit="handleSubmit(event)">
-            <div class="card">
-                <div class="card-head">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
-                        stroke-linejoin="round">
-                        <rect x="3" y="4" width="18" height="7" rx="2" />
-                        <rect x="3" y="13" width="18" height="7" rx="2" />
-                        <path d="M7 7.5h.01M7 16.5h.01" />
-                    </svg>
-                    <h2 class="card-title" data-i18n="card.server">Server Connection</h2>
-                </div>
-                <div class="form-group">
-                    <label for="url" data-i18n="label.url">Immich Server URL:</label>
-                    <input type="text" id="url" name="url" value="{{ config['immich']['url'] }}"
-                        placeholder="http://localhost" required>
+            <!-- ============================================================ overview -->
+            <section class="sec" data-sec="overview">
+                <div class="sec-head">
+                    <h2 data-i18n="nav.overview">Overview</h2>
+                    <p data-i18n="sec.overview">What the frame shows now and next, and how it is doing.</p>
                 </div>
 
-                <div class="form-group">
-                    <label for="album" data-i18n="label.album">Album Name:</label>
-                    <input type="text" id="album" name="album" value="{{ config['immich']['album'] }}"
-                        placeholder="default_album" required>
-                </div>
-            </div>
-
-            <div class="card">
-                <div class="card-head">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
-                        stroke-linejoin="round">
-                        <rect x="2.5" y="4" width="19" height="13" rx="2" />
-                        <path d="M9 20h6M12 17v3" />
-                    </svg>
-                    <h2 class="card-title" data-i18n="card.display">Display Settings</h2>
-                </div>
-                <div class="form-group">
-                    <label for="rotation" data-i18n="label.rotation">Image Rotation:</label>
-                    <select id="rotation" name="rotation">
-                        <option value="0" data-i18n="rotation.0" {% if config['immich']['rotation']==0 %}selected{% endif
-                            %}>0 degrees</option>
-                        <option value="90" data-i18n="rotation.90" {% if config['immich']['rotation']==90 %}selected{%
-                            endif %}>90 degrees</option>
-                        <option value="180" data-i18n="rotation.180" {% if config['immich']['rotation']==180 %}selected{%
-                            endif %}>180 degrees</option>
-                        <option value="270" data-i18n="rotation.270" {% if config['immich']['rotation']==270 %}selected{%
-                            endif %}>270 degrees</option>
-                    </select>
-                </div>
-
-                <div class="form-group">
-                    <label for="display_mode" data-i18n="label.displayMode">Display Mode:</label>
-                    <select id="display_mode" name="display_mode">
-                        <option value="fit" data-i18n="mode.fit" {% if config['immich']['display_mode']=='fit'
-                            %}selected{% endif %}>Fit Width</option>
-                        <option value="fill" data-i18n="mode.fill" {% if config['immich']['display_mode']=='fill'
-                            %}selected{% endif %}>Fill Screen</option>
-                    </select>
-                </div>
-
-                <div class="form-group">
-                    <label for="image_order" data-i18n="label.imageOrder">Image Display Order:</label>
-                    <select id="image_order" name="image_order">
-                        <option value="random" data-i18n="order.random" {% if config['immich']['image_order']=='random'
-                            %}selected{% endif %}>Random</option>
-                        <option value="newest" data-i18n="order.newest" {% if config['immich']['image_order']=='newest'
-                            %}selected{% endif %}>Newest First</option>
-                    </select>
-                </div>
-            </div>
-
-            <div class="card">
-                <div class="card-head">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
-                        stroke-linejoin="round">
-                        <path d="M4 7h9M19 7h1M4 17h5M15 17h5" />
-                        <circle cx="16" cy="7" r="2.6" />
-                        <circle cx="12" cy="17" r="2.6" />
-                    </svg>
-                    <h2 class="card-title" data-i18n="card.enhance">Image Processing</h2>
-                </div>
-                <div class="form-group">
-                    <label for="dither_mode" data-i18n="label.ditherMode">Dithering Method:</label>
-                    <select id="dither_mode" name="dither_mode" onchange="updateModeControls()">
-                        <option value="classic" data-i18n="dither.classic" {% if config['immich']['dither_mode']=='classic'
-                            %}selected{% endif %}>Classic</option>
-                        <option value="classic_cc" data-i18n="dither.classic_cc" {% if config['immich']['dither_mode']=='classic_cc'
-                            %}selected{% endif %}>Classic with colour correction</option>
-                    </select>
-                </div>
-
-                {# Each control lists, in data-modes, the methods that use it; the
-                   rest are hidden but still submitted, so their values are kept #}
-                <div class="form-group" data-modes="classic">
-                    <label for="enhanced" data-i18n="label.enhanced">Color Enhancement:</label>
-                    <div class="slider-container">
-                        <input type="range" id="enhanced" name="enhanced" min="0.0" max="2.0" step="0.1"
-                            value="{{ config['immich']['enhanced']|default('1.0') }}" oninput="updateSliderValue(this)">
-                        <output class="slider-value">{{ config['immich']['enhanced']|default('1.0') }}</output>
-                    </div>
-                </div>
-
-                <div class="form-group" data-modes="classic classic_cc">
-                    <label for="contrast" data-i18n="label.contrast">Contrast:</label>
-                    <div class="slider-container">
-                        <input type="range" id="contrast" name="contrast" min="0.0" max="2.0" step="0.1"
-                            value="{{ config['immich']['contrast']|default('1.0') }}" oninput="updateSliderValue(this)">
-                        <output class="slider-value">{{ config['immich']['contrast']|default('1.0') }}</output>
-                    </div>
-                </div>
-
-                <div class="form-group" data-modes="classic classic_cc">
-                    <label for="strength" data-i18n="label.strength">Dithering Strength:</label>
-                    <div class="slider-container">
-                        <input type="range" id="strength" name="strength" min="0.0" max="1.0" step="0.1"
-                            value="{{ config['immich']['strength']|default('0.8') }}" oninput="updateSliderValue(this)">
-                        <output class="slider-value">{{ config['immich']['strength']|default('0.8') }}</output>
-                    </div>
-                </div>
-
-                <div class="form-group" data-modes="classic_cc">
-                    <label for="cc_strength" data-i18n="label.ccStrength">Colour correction:</label>
-                    <div class="slider-container">
-                        <input type="range" id="cc_strength" name="cc_strength" min="0" max="1" step="0.05"
-                            data-format="percent" value="{{ config['immich']['cc_strength'] }}"
-                            oninput="updateSliderValue(this)">
-                        <output class="slider-value"></output>
-                    </div>
-                    <p class="hint" data-i18n="hint.ccStrength">Below 100% the picture moves back towards
-                        Classic, including its colour enhancement.</p>
-                </div>
-
-                <div class="form-group" data-modes="classic_cc">
-                    <label for="cc_chroma" data-i18n="label.ccChroma">Colourfulness:</label>
-                    <div class="slider-container">
-                        <input type="range" id="cc_chroma" name="cc_chroma" min="0.5" max="1.5" step="0.05"
-                            data-format="percent" value="{{ config['immich']['cc_chroma'] }}"
-                            oninput="updateSliderValue(this)">
-                        <output class="slider-value"></output>
-                    </div>
-                </div>
-
-                <div class="form-group" data-modes="classic_cc">
-                    <label for="cc_warmth" data-i18n="label.ccWarmth">Cool &#8596; Warm:</label>
-                    <div class="slider-container">
-                        <input type="range" id="cc_warmth" name="cc_warmth" min="-10" max="10" step="1"
-                            data-format="signed" value="{{ config['immich']['cc_warmth'] }}"
-                            oninput="updateSliderValue(this)">
-                        <output class="slider-value"></output>
-                    </div>
-                </div>
-
-                <div class="form-group" data-modes="classic_cc">
-                    <label for="cc_tint" data-i18n="label.ccTint">Green &#8596; Magenta:</label>
-                    <div class="slider-container">
-                        <input type="range" id="cc_tint" name="cc_tint" min="-10" max="10" step="1"
-                            data-format="signed" value="{{ config['immich']['cc_tint'] }}"
-                            oninput="updateSliderValue(this)">
-                        <output class="slider-value"></output>
-                    </div>
-                </div>
-            </div>
-
-            <div class="card">
-                <div class="card-head">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
-                        stroke-linejoin="round">
-                        <path d="M12 3.5a8.5 8.5 0 1 0 0 17c1.2 0 1.8-.8 1.8-1.7 0-1.3-1.1-1.6-1.1-2.7 0-1 .8-1.6 1.8-1.6h2.1a3.9 3.9 0 0 0 3.9-3.9C20.5 6.6 16.7 3.5 12 3.5z" />
-                        <circle cx="7.8" cy="11" r="1.1" />
-                        <circle cx="10.5" cy="7.4" r="1.1" />
-                        <circle cx="15" cy="7.6" r="1.1" />
-                    </svg>
-                    <h2 class="card-title" data-i18n="card.colour">Panel Calibration</h2>
-                </div>
-                <p class="hint card-intro" data-i18n="hint.calibCard">Used by "Classic with colour correction";
-                    Classic does not use it.</p>
-
-                <div class="form-group">
-                    <p class="calib-state" id="calibState"></p>
-                    <div class="swatches" id="calibSwatches"></div>
-                    <div class="calib-actions">
-                        <button type="button" class="reset-btn" onclick="showCalibrationCard()"
-                            data-i18n="btn.showCard">Show the card</button>
-                        <button type="button" class="reset-btn" onclick="chooseCalibrationPhotos()"
-                            data-i18n="btn.calibrate">Upload photos</button>
-                        <button type="button" class="reset-btn" id="calibReset" onclick="resetCalibration()"
-                            data-i18n="btn.calibReset" hidden>Back to default</button>
-                    </div>
-                    <p class="hint" data-i18n="hint.calibration">Show the card on the frame, photograph the panel
-                        2-4 times from slightly different angles avoiding reflections, then upload the photos.</p>
-                    <input type="file" id="calibFiles" accept="image/*" multiple hidden
-                        onchange="startCalibration(this.files)">
-                </div>
-            </div>
-
-            <div class="card">
-                <div class="card-head">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
-                        stroke-linejoin="round">
-                        <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z" />
-                    </svg>
-                    <h2 class="card-title" data-i18n="card.power">Power Management</h2>
-                </div>
-                <div class="form-group">
-                    <label for="sleep_start_hour" data-i18n="label.sleepRange">Sleep Time Range:</label>
-                    <div class="time-input">
-                        <select id="sleep_start_hour" name="sleep_start_hour">
-                            {% for hour in range(24) %}
-                            <option value="{{ hour }}" {% if config['immich']['sleep_start_hour']==hour %}selected{%
-                                endif %}>
-                                {{ '%02d'|format(hour) }}
-                            </option>
-                            {% endfor %}
-                        </select>
-                        <span class="time-colon">:</span>
-                        <select id="sleep_start_minute" name="sleep_start_minute">
-                            {% for minute in range(0, 60, 1) %}
-                            <option value="{{ minute }}" {% if config['immich']['sleep_start_minute']==minute
-                                %}selected{% endif %}>
-                                {{ '%02d'|format(minute) }}
-                            </option>
-                            {% endfor %}
-                        </select>
-                        <span class="time-sep" data-i18n="time.to">to</span>
-                        <select id="sleep_end_hour" name="sleep_end_hour">
-                            {% for hour in range(24) %}
-                            <option value="{{ hour }}" {% if config['immich']['sleep_end_hour']==hour %}selected{% endif
-                                %}>
-                                {{ '%02d'|format(hour) }}
-                            </option>
-                            {% endfor %}
-                        </select>
-                        <span class="time-colon">:</span>
-                        <select id="sleep_end_minute" name="sleep_end_minute">
-                            {% for minute in range(0, 60, 1) %}
-                            <option value="{{ minute }}" {% if config['immich']['sleep_end_minute']==minute %}selected{%
-                                endif %}>
-                                {{ '%02d'|format(minute) }}
-                            </option>
-                            {% endfor %}
-                        </select>
-                    </div>
-                    <div class="hint" data-i18n="hint.sleep">Device will not wake up during this time period</div>
-                </div>
-
-                <div class="form-group">
-                    <label for="wakeup_interval" data-i18n="label.wakeup">Wake Up Interval (Outside Sleep Time):</label>
-                    <select id="wakeup_interval" name="wakeup_interval">
-                        <option value="30" data-i18n="interval.30" {% if config['immich']['wakeup_interval']==30
-                            %}selected{% endif %}>30 minutes</option>
-                        <option value="60" data-i18n="interval.60" {% if config['immich']['wakeup_interval']==60
-                            %}selected{% endif %}>1 hour</option>
-                        <option value="120" data-i18n="interval.120" {% if config['immich']['wakeup_interval']==120
-                            %}selected{% endif %}>2 hours</option>
-                        <option value="180" data-i18n="interval.180" {% if config['immich']['wakeup_interval']==180
-                            %}selected{% endif %}>3 hours</option>
-                        <option value="240" data-i18n="interval.240" {% if config['immich']['wakeup_interval']==240
-                            %}selected{% endif %}>4 hours</option>
-                        <option value="360" data-i18n="interval.360" {% if config['immich']['wakeup_interval']==360
-                            %}selected{% endif %}>6 hours</option>
-                        <option value="480" data-i18n="interval.480" {% if config['immich']['wakeup_interval']==480
-                            %}selected{% endif %}>8 hours</option>
-                        <option value="720" data-i18n="interval.720" {% if config['immich']['wakeup_interval']==720
-                            %}selected{% endif %}>12 hours</option>
-                        <option value="1440" data-i18n="interval.1440" {% if config['immich']['wakeup_interval']==1440
-                            %}selected{% endif %}>24 hours</option>
-                    </select>
-                </div>
-            </div>
-
-            <div class="card">
-                <div class="card-head">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
-                        stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M18 15.5V10a6 6 0 1 0-12 0v5.5L4.5 18h15z" />
-                        <path d="M10 21h4" />
-                    </svg>
-                    <h2 class="card-title" data-i18n="card.notify">Notifications</h2>
-                </div>
-                <div class="form-group">
-                    <label for="enabled" data-i18n="label.notifyEnabled">Low battery warnings:</label>
-                    <select id="enabled" name="enabled">
-                        <option value="false" data-i18n="switch.off" {% if not config['notify']['enabled']
-                            %}selected{% endif %}>Off</option>
-                        <option value="true" data-i18n="switch.on" {% if config['notify']['enabled']
-                            %}selected{% endif %}>On</option>
-                    </select>
-                </div>
-
-                <div class="form-group">
-                    <label data-i18n="label.notifyChannel">Send through:</label>
-                    <div class="channel-tiles">
-                        <div class="channel-slot">
-                            <button type="button" class="channel-tile" id="tile-telegram"
-                                data-channel="telegram" onclick="openBinding('telegram')">
-                                <img src="{{ static_url('icons/telegram.png') }}" alt="Telegram">
-                                <span class="channel-name">Telegram</span>
-                                <span class="channel-state" data-i18n="bind.unbound">Not linked</span>
-                            </button>
-                            <label class="channel-use" for="use_telegram">
-                                <input type="checkbox" id="use_telegram" name="use_telegram"
-                                    {% if config['notify']['use_telegram'] %}checked{% endif %}>
-                                <span data-i18n="bind.use">Send warnings</span>
-                            </label>
-                        </div>
-                        <div class="channel-slot">
-                            <button type="button" class="channel-tile" id="tile-line"
-                                data-channel="line" onclick="openBinding('line')">
-                                <img src="{{ static_url('icons/line.png') }}" alt="LINE">
-                                <span class="channel-name">LINE</span>
-                                <span class="channel-state" data-i18n="bind.unbound">Not linked</span>
-                            </button>
-                            <label class="channel-use" for="use_line">
-                                <input type="checkbox" id="use_line" name="use_line"
-                                    {% if config['notify']['use_line'] %}checked{% endif %}>
-                                <span data-i18n="bind.use">Send warnings</span>
-                            </label>
+                <div class="card" id="photoCard">
+                    <div class="card-head">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2.5" /><path d="M3 15.5 8.5 11l4 3.5L16 12l5 4" /><circle cx="9" cy="8.5" r="1.4" /></svg>
+                        <h3 class="card-title" data-i18n="card.photos">Photos</h3>
+                        <span class="spacer"></span>
+                        <div class="segmented" role="radiogroup" data-i18n-aria-label="preview.mode" aria-label="Preview">
+                            <label class="seg"><input type="radio" name="ov_view" value="photo" checked><span data-i18n="preview.photo">Photo</span></label>
+                            <label class="seg"><input type="radio" name="ov_view" value="panel"><span data-i18n="preview.panel">On the frame</span></label>
                         </div>
                     </div>
-                    <div class="hint" data-i18n="hint.notifyCredentials">Click a service to link it;
-                        linking only succeeds once a test message arrives. Warnings go to the ticked
-                        ones, so linking both does not mean messaging both.</div>
+                    <div class="photo-pair">
+                        <div class="photo-slot">
+                            <span class="photo-label" data-i18n="card.nowShowing">Now Showing</span>
+                            <a class="photo-link" id="currentLink" target="_blank" rel="noopener noreferrer"
+                                data-i18n-title="photo.open" title="Open in Immich"{% if photo %} href="{{ photo.link }}"{% endif %}>
+                                <img id="photoPreview" class="photo-preview" alt=""{% if not photo %} hidden{% endif %}>
+                                <span class="photo-empty" id="currentEmpty" data-i18n="photo.noneYet"{% if photo %} hidden{% endif %}>The frame has not been sent a photo yet.</span>
+                            </a>
+                            <div class="photo-facts">
+                                <span class="photo-from" id="currentFrom"></span>
+                                <span class="photo-time" id="currentFacts" data-taken="{{ photo.taken_at if photo else '' }}" data-sent="{{ photo.shown_at if photo else '' }}" data-source='{{ (photo.source if photo else None)|tojson }}'></span>
+                            </div>
+                        </div>
+                        <div class="photo-slot">
+                            <span class="photo-label" data-i18n="card.nextUp">Up Next</span>
+                            <a class="photo-link" id="nextLink" target="_blank" rel="noopener noreferrer"
+                                data-i18n-title="photo.open" title="Open in Immich">
+                                <img id="nextPreview" class="photo-preview" alt="" hidden>
+                                <span class="photo-empty" id="nextEmpty" data-i18n="photo.noneNext">Nothing chosen yet.</span>
+                            </a>
+                            <div class="photo-facts-row">
+                                <div class="photo-facts">
+                                    <span class="photo-from" id="nextFrom"></span>
+                                    <span class="photo-time" id="nextTaken"></span>
+                                </div>
+                                <button type="button" class="reset-btn small btn-icon" id="nextSwap" onclick="swapNextPhoto()">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h13l-3-3M20 17H7l3 3" /></svg>
+                                    <span data-i18n="photo.swap">Show a different one</span></button>
+                            </div>
+                        </div>
+                    </div>
                 </div>
 
-                <div class="form-group">
-                    <label for="battery_threshold" data-i18n="label.notifyThreshold">Warn at or below:</label>
-                    <select id="battery_threshold" name="battery_threshold">
-                        {% for level in [5, 10, 15, 20, 30, 40, 50] %}
-                        <option value="{{ level }}" {% if config['notify']['battery_threshold']==level
-                            %}selected{% endif %}>{{ level }}%</option>
-                        {% endfor %}
-                    </select>
+                <div class="card">
+                    <div class="card-head">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="2" /><path d="M8 21h8" /></svg>
+                        <h3 class="card-title" data-i18n="card.frameState">Frame</h3>
+                    </div>
+                    <div class="facts">
+                        <div class="fact"><span data-i18n="fact.battery">Battery</span><b id="factBattery">—</b><small id="factBatteryNote"></small></div>
+                        <div class="fact"><span data-i18n="fact.lastSeen">Last check-in</span><b id="factSeen">—</b><small id="factSeenNote"></small></div>
+                        <div class="fact"><span data-i18n="fact.nextWake">Next wake-up</span><b id="factNext">—</b><small id="factNextNote"></small></div>
+                        <div class="fact"><span data-i18n="fact.sleep">Sleep</span><b id="factSleep">—</b><small data-i18n="fact.sleepNote">The photo does not change then</small></div>
+                    </div>
                 </div>
 
-                <div class="form-group">
-                    <label for="min_interval_hours" data-i18n="label.notifyInterval">At most once every:</label>
-                    <select id="min_interval_hours" name="min_interval_hours">
-                        {% for hours in [1, 3, 6, 12, 24] %}
-                        <option value="{{ hours }}" data-i18n="hours.{{ hours }}"
-                            {% if config['notify']['min_interval_hours']==hours %}selected{% endif %}>
-                            {{ hours }} h</option>
-                        {% endfor %}
-                    </select>
-                    <div class="hint" data-i18n="hint.notifyInterval">The frame reports every wake-up, so
-                        without this a flat battery would message you all day</div>
+                <div class="card">
+                    <div class="card-head">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3.5h14v17H5z" /><path d="M8.5 8h7M8.5 12h7M8.5 16h4" /></svg>
+                        <h3 class="card-title" data-i18n="card.recent">Recent Events</h3>
+                        <span class="spacer"></span>
+                        <a class="reset-btn small" href="#log" data-i18n="btn.viewAll">View all</a>
+                    </div>
+                    <div class="log-body" id="logRecent"></div>
+                </div>
+            </section>
+
+            <!-- ============================================================ photo sources -->
+            <section class="sec" data-sec="sources" hidden>
+                <div class="sec-head">
+                    <h2 data-i18n="nav.sources">Photo Sources</h2>
+                    <p data-i18n="sec.sources">Where the frame's photos come from. Several sources can be combined.</p>
+                </div>
+                <div class="banner" id="modeBanner" hidden></div>
+
+                <div class="card" id="albumCard" hidden>
+                    <div class="card-head">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h12v11H4z" /><path d="M8 5h12v11" /></svg>
+                        <h3 class="card-title" data-i18n="card.album">Album</h3>
+                    </div>
+                    <div class="form-group">
+                        <label for="album" data-i18n="label.album">Album Name</label>
+                        <input type="text" id="album" name="album" value="{{ config['immich']['album'] }}" placeholder="default_album">
+                        <p class="hint" data-i18n="hint.album">The frame picks from this album and starts over once it has shown every photo.</p>
+                    </div>
+                    <p class="hint" id="keptSources" hidden></p>
                 </div>
 
-                <button type="button" class="reset-btn notify-test" onclick="testNotification()"
-                    data-i18n="btn.testNotify">Send a test</button>
-                <p class="hint" id="notifyNoChannel" data-i18n="hint.notifyNoChannel" hidden>Link a service
-                    above before turning warnings on</p>
-            </div>
+                <div class="card" id="sourcesCard" hidden>
+                    <div class="card-head">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="14" height="13" rx="2" /><path d="M7 4h11a3 3 0 0 1 3 3v10" /><path d="m6 17 3.5-3.5 2.5 2.5 2-2 3 3" /></svg>
+                        <h3 class="card-title" data-i18n="card.sourceList">Sources</h3>
+                        <span class="spacer"></span>
+                        <span class="hint" id="sourceTotals"></span>
+                    </div>
+                    <div class="src-list" id="sourceList"></div>
+                    <div class="list-foot">
+                        <p class="hint" data-i18n="hint.sourceHistory">Each source keeps its own record of what it has shown and starts over only when it has shown everything. A photo two sources share does not come round twice in a row.</p>
+                        <button type="button" class="btn-icon" onclick="openSourcePicker()">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14" /></svg>
+                            <span data-i18n="btn.addSource">Add a source</span></button>
+                    </div>
+                </div>
 
-            <div class="button-group">
-                <input type="submit" data-i18n-value="btn.save" value="Save Configuration">
-                <button type="button" class="reset-btn" data-i18n="btn.reset"
-                    onclick="showResetConfirmation()">Reset to Default</button>
-            </div>
-        </form>
+                <div class="two-col">
+                    <div class="card" id="mixCard">
+                        <div class="card-head">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h13l-3-3M20 17H7l3 3" /></svg>
+                            <h3 class="card-title" id="mixTitle" data-i18n="card.mix">Playing Order</h3>
+                        </div>
+                        <div class="form-group sources-only">
+                            <span class="field-label" data-i18n="label.mix">Combining sources</span>
+                            <div class="segmented" role="radiogroup" data-i18n-aria-label="label.mix" aria-label="Combining sources">
+                                <label class="seg"><input type="radio" name="mix" value="weighted" {% if config['immich']['mix'] != 'pool' %}checked{% endif %}><span data-i18n="mix.weighted">Take turns by weight</span></label>
+                                <label class="seg"><input type="radio" name="mix" value="pool" {% if config['immich']['mix'] == 'pool' %}checked{% endif %}><span data-i18n="mix.pool">Pool every photo</span></label>
+                            </div>
+                            <div class="share-bar" id="shareBar" role="img"></div>
+                            <div class="share-legend" id="shareLegend"></div>
+                            <p class="hint" id="mixHint"></p>
+                        </div>
+                        <div class="form-group sources-only">
+                            <label class="check"><input type="checkbox" name="boost_on_this_day" {% if config['immich']['boost_on_this_day'] %}checked{% endif %}>
+                                <span><span data-i18n="label.boost">Count "this day in earlier years" double when it has photos</span><small id="boostHint"></small></span></label>
+                        </div>
+                        <div class="form-group">
+                            <span class="field-label" id="orderLabel" data-i18n="label.order">Within a source</span>
+                            <div class="segmented" role="radiogroup" data-i18n-aria-label="label.order" aria-label="Order">
+                                <label class="seg"><input type="radio" name="image_order" value="random" {% if config['immich']['image_order'] != 'newest' %}checked{% endif %}><span data-i18n="order.random">Random</span></label>
+                                <label class="seg"><input type="radio" name="image_order" value="newest" {% if config['immich']['image_order'] == 'newest' %}checked{% endif %}><span data-i18n="order.newest">Newest First</span></label>
+                            </div>
+                            <p class="hint" id="orderHint"></p>
+                        </div>
+                    </div>
 
-        <div class="card log-card">
-            <div class="card-head">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
-                    stroke-linejoin="round">
-                    <path d="M5 3.5h14v17H5z" />
-                    <path d="M8.5 8h7M8.5 12h7M8.5 16h4" />
-                </svg>
-                <h2 class="card-title" data-i18n="card.log">System Log</h2>
-                <button type="button" class="log-refresh" onclick="loadLog()" data-i18n-title="log.refresh"
-                    title="Refresh" data-i18n-aria-label="log.refresh" aria-label="Refresh">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
-                        stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M20 11a8 8 0 1 0-2.3 5.7" />
-                        <path d="M20 5v6h-6" />
-                    </svg>
-                </button>
-                <button type="button" class="log-refresh" onclick="clearLog()" data-i18n-title="log.clear"
-                    title="Clear" data-i18n-aria-label="log.clear" aria-label="Clear">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
-                        stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13" />
-                    </svg>
-                </button>
+                    <div class="card sources-only" id="sharedCard">
+                        <div class="card-head">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18l-7 8v6l-4 2v-8z" /></svg>
+                            <h3 class="card-title" data-i18n="card.shared">For Every Source</h3>
+                        </div>
+                        <div class="form-group">
+                            <label class="check"><input type="checkbox" name="exclude_screenshots" {% if config['immich']['exclude_screenshots'] %}checked{% endif %}>
+                                <span><span data-i18n="label.noScreenshots">Leave out screenshots and other non-camera images</span><small data-i18n="hint.noScreenshots">Images without a camera model are usually screenshots or downloads. A guess: a few scanned prints may be left out too.</small></span></label>
+                        </div>
+                        <div class="form-group">
+                            <label class="check"><input type="checkbox" name="include_archived" {% if config['immich']['include_archived'] %}checked{% endif %}>
+                                <span><span data-i18n="label.archived">Include archived photos</span><small data-i18n="hint.archived">By default only photos on the timeline are used.</small></span></label>
+                        </div>
+                        <div class="form-group">
+                            <span class="field-label" data-i18n="label.neverPeople">Never show these people</span>
+                            <div class="excl-faces" id="excludedFaces"></div>
+                        </div>
+                        <div class="form-group">
+                            <span class="field-label" data-i18n="label.neverAlbums">Never show these albums</span>
+                            <div class="chips" id="excludedAlbums"></div>
+                            <p class="hint" data-i18n="hint.neverAlbums">These are your albums in Immich, your own or shared with you; EPF does not judge what a photo shows. To keep photos off the frame, put them in an album such as "Not on the frame" and tick it here.</p>
+                            <p class="hint warn" id="excludedConflict" hidden></p>
+                        </div>
+                        <div class="note-line">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5v.5" /></svg>
+                            <span data-i18n="hint.locked">Photos in Immich's locked folder never appear: an API key cannot read them.</span>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ============================================================ picture -->
+            <section class="sec" data-sec="picture" hidden>
+                <div class="sec-head">
+                    <h2 data-i18n="nav.picture">Picture</h2>
+                    <p data-i18n="sec.picture">How photos are rotated and cropped, how they become the panel's six colours, and the panel calibration.</p>
+                </div>
+                <div class="pic-layout">
+                    <div class="card pic-preview" id="previewCard">
+                        <div class="card-head">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="2" /><path d="M8 21h8" /></svg>
+                            <h3 class="card-title" data-i18n="card.preview">Live Preview</h3>
+                            <span class="spacer"></span>
+                            <div class="segmented" role="radiogroup" data-i18n-aria-label="preview.mode" aria-label="Preview">
+                                <label class="seg"><input type="radio" name="pv_view" value="photo"><span data-i18n="preview.photo">Photo</span></label>
+                                <label class="seg"><input type="radio" name="pv_view" value="panel" checked><span data-i18n="preview.panel">On the frame</span></label>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <div class="pv-grid">
+                                <div class="pv-cell"><span class="photo-label" id="pvLabel0"></span><div class="pv-frame" id="pvFrame0"><img id="pvImage0" alt=""><span class="pv-state" id="pvState0"></span></div></div>
+                                <div class="pv-cell"><span class="photo-label" id="pvLabel1"></span><div class="pv-frame" id="pvFrame1"><img id="pvImage1" alt=""><span class="pv-state" id="pvState1"></span></div></div>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label class="check"><input type="checkbox" id="pvCompare"><span><span data-i18n="preview.compare">Side by side with the saved settings</span><small data-i18n="hint.compare">The left one stays as saved; the right one follows your changes.</small></span></label>
+                        </div>
+                        <div class="form-group" id="pvWhichGroup" hidden>
+                            <span class="field-label" data-i18n="preview.which">Compare</span>
+                            <div class="segmented" role="radiogroup" data-i18n-aria-label="preview.which" aria-label="Compare">
+                                <label class="seg"><input type="radio" name="pv_which" value="current" checked><span data-i18n="card.nowShowing">Now Showing</span></label>
+                                <label class="seg"><input type="radio" name="pv_which" value="next"><span data-i18n="card.nextUp">Up Next</span></label>
+                            </div>
+                        </div>
+                        <p class="hint pv-hint" data-i18n="hint.preview">The frame's photo now and its next one. "Photo" is cropped, turned and enhanced, before dithering; "On the frame" is dithered and shown in the panel's measured colours, the way the frame hangs. The server works it out exactly as for the frame; a new colour correction takes a few seconds the first time.</p>
+                    </div>
+
+                    <div class="pic-controls">
+                        <div class="card">
+                            <div class="card-head">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="13" rx="2" /><path d="M9 20h6M12 17v3" /></svg>
+                                <h3 class="card-title" data-i18n="card.display">Display Settings</h3>
+                            </div>
+                            <div class="form-group">
+                                <span class="field-label" data-i18n="label.rotation">Image Rotation</span>
+                                <div class="orient" role="radiogroup" data-i18n-aria-label="label.rotation" aria-label="Rotation">
+                                    {% for angle in [0, 90, 180, 270] %}
+                                    <label class="seg"><input type="radio" name="rotation" value="{{ angle }}" {% if config['immich']['rotation'] == angle %}checked{% endif %}>
+                                        <span>
+                                            <svg viewBox="0 0 40 40" aria-hidden="true">{% if angle % 180 %}<rect x="12" y="4" width="16" height="32" rx="2" fill="none" stroke="currentColor" stroke-width="2" /><circle cx="20" cy="{{ 31 if angle == 90 else 9 }}" r="1.6" fill="currentColor" />{% else %}<rect x="4" y="11" width="32" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="2" /><circle cx="20" cy="{{ 25 if angle == 0 else 15 }}" r="1.6" fill="currentColor" />{% endif %}</svg>
+                                            <span data-i18n="rotation.{{ angle }}">{{ angle }} degrees</span>
+                                            <small data-i18n="{{ 'orient.portrait' if angle % 180 else 'orient.landscape' }}">{{ 'Portrait' if angle % 180 else 'Landscape' }}</small>
+                                        </span></label>
+                                    {% endfor %}
+                                </div>
+                                <p class="hint" data-i18n="hint.rotation">Choose the way the frame hangs.</p>
+                            </div>
+                            <div class="form-group">
+                                <span class="field-label" data-i18n="label.displayMode">Display Mode</span>
+                                <div class="segmented" role="radiogroup" data-i18n-aria-label="label.displayMode" aria-label="Display mode">
+                                    <label class="seg"><input type="radio" name="display_mode" value="fill" {% if config['immich']['display_mode'] == 'fill' %}checked{% endif %}><span data-i18n="mode.fill">Fill Screen</span></label>
+                                    <label class="seg"><input type="radio" name="display_mode" value="fit" {% if config['immich']['display_mode'] == 'fit' %}checked{% endif %}><span data-i18n="mode.fit">Fit Width</span></label>
+                                </div>
+                                <p class="hint" id="displayModeHint"></p>
+                            </div>
+                        </div>
+
+                        <div class="card">
+                            <div class="card-head">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9M19 7h1M4 17h5M15 17h5" /><circle cx="16" cy="7" r="2.6" /><circle cx="12" cy="17" r="2.6" /></svg>
+                                <h3 class="card-title" data-i18n="card.enhance">Image Processing</h3>
+                            </div>
+                            <div class="form-group">
+                                <span class="field-label" data-i18n="label.ditherMode">Dithering Method</span>
+                                <div class="segmented" role="radiogroup" data-i18n-aria-label="label.ditherMode" aria-label="Dithering method">
+                                    <label class="seg"><input type="radio" name="dither_mode" value="classic" {% if config['immich']['dither_mode'] != 'classic_cc' %}checked{% endif %}><span data-i18n="dither.classic">Classic (pure colours)</span></label>
+                                    <label class="seg"><input type="radio" name="dither_mode" value="classic_cc" {% if config['immich']['dither_mode'] == 'classic_cc' %}checked{% endif %}><span data-i18n="dither.classic_cc">Classic with colour correction</span></label>
+                                </div>
+                                <p class="hint" id="ditherHint"></p>
+                            </div>
+
+                            {# Each control lists, in data-modes, the methods that use it; the
+                               rest are hidden but still sent, so their values are kept #}
+                            {% set sliders = [
+                                ('enhanced', 'label.enhanced', 0.0, 2.0, 0.1, '', 'classic', None),
+                                ('contrast', 'label.contrast', 0.0, 2.0, 0.1, '', 'classic classic_cc', None),
+                                ('strength', 'label.strength', 0.0, 1.0, 0.1, '', 'classic classic_cc', None),
+                                ('cc_strength', 'label.ccStrength', 0, 1, 0.05, 'percent', 'classic_cc', 'hint.ccStrength'),
+                                ('cc_chroma', 'label.ccChroma', 0.5, 1.5, 0.05, 'percent', 'classic_cc', None),
+                                ('cc_warmth', 'label.ccWarmth', -10, 10, 1, 'signed', 'classic_cc', None),
+                                ('cc_tint', 'label.ccTint', -10, 10, 1, 'signed', 'classic_cc', None)] %}
+                            {% for key, label, low, high, step, format, modes, hint in sliders %}
+                            <div class="form-group" data-modes="{{ modes }}">
+                                <label for="{{ key }}" data-i18n="{{ label }}">{{ key }}</label>
+                                <div class="slider-container">
+                                    <input type="range" id="{{ key }}" name="{{ key }}" min="{{ low }}" max="{{ high }}" step="{{ step }}"
+                                        {% if format %}data-format="{{ format }}" {% endif %}value="{{ config['immich'][key] }}" oninput="updateSliderValue(this)">
+                                    <output class="slider-value"></output>
+                                </div>
+                                {% if hint %}<p class="hint" data-i18n="{{ hint }}"></p>{% endif %}
+                            </div>
+                            {% endfor %}
+                        </div>
+
+                        <div class="card">
+                            <div class="card-head">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5a8.5 8.5 0 1 0 0 17c1.2 0 1.8-.8 1.8-1.7 0-1.3-1.1-1.6-1.1-2.7 0-1 .8-1.6 1.8-1.6h2.1a3.9 3.9 0 0 0 3.9-3.9C20.5 6.6 16.7 3.5 12 3.5z" /><circle cx="7.8" cy="11" r="1.1" /><circle cx="10.5" cy="7.4" r="1.1" /><circle cx="15" cy="7.6" r="1.1" /></svg>
+                                <h3 class="card-title" data-i18n="card.colour">Panel Calibration</h3>
+                            </div>
+                            <p class="hint card-intro" data-i18n="hint.calibCard">Used by "Classic with colour correction"; Classic does not use it.</p>
+                            <div class="form-group">
+                                <p class="calib-state" id="calibState"></p>
+                                <div class="swatches" id="calibSwatches"></div>
+                                <div class="calib-actions">
+                                    <button type="button" class="reset-btn" onclick="showCalibrationCard()" data-i18n="btn.showCard">Show the card</button>
+                                    <button type="button" class="reset-btn" onclick="chooseCalibrationPhotos()" data-i18n="btn.calibrate">Upload photos</button>
+                                    <button type="button" class="reset-btn" id="calibReset" onclick="resetCalibration()" data-i18n="btn.calibReset" hidden>Back to default</button>
+                                </div>
+                                <p class="hint" data-i18n="hint.calibration">Show the card on the frame, photograph the panel 2-4 times from slightly different angles avoiding reflections, then upload the photos.</p>
+                                <input type="file" id="calibFiles" accept="image/*" multiple hidden onchange="startCalibration(this.files)">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ============================================================ power & alerts -->
+            <section class="sec" data-sec="power" hidden>
+                <div class="sec-head">
+                    <h2 data-i18n="nav.power">Power &amp; Alerts</h2>
+                    <p data-i18n="sec.power">How often the photo changes, when the frame rests, and whether a low battery messages you.</p>
+                </div>
+                <div class="two-col">
+                    <div class="card">
+                        <div class="card-head">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z" /></svg>
+                            <h3 class="card-title" data-i18n="card.power">Power Management</h3>
+                        </div>
+                        <div class="form-group">
+                            <label for="timezone" data-i18n="label.timezone">Time Zone</label>
+                            {% set chosen_zone = config['immich']['timezone'] %}
+                            <select id="timezone" name="timezone" data-container-zone="{{ container_zone }}">
+                                <option value="" id="timezoneContainer">Container setting ({{ container_zone }})</option>
+                                {% for region, zones in timezones %}
+                                <optgroup label="{{ region }}">
+                                    {% for name, label in zones %}<option value="{{ name }}" {% if chosen_zone == name %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                                </optgroup>
+                                {% endfor %}
+                            </select>
+                            <p class="hint" id="timezoneHint" data-i18n="hint.timezone">The sleep time and wake-ups below are counted in this zone.</p>
+                            <button type="button" class="reset-btn small" id="timezoneDevice" hidden></button>
+                        </div>
+                        <div class="form-group">
+                            <label for="sleep_start_hour" data-i18n="label.sleepRange">Sleep Time Range</label>
+                            <div class="time-input">
+                                {% for key, count, step in [('sleep_start_hour', 24, 1), ('sleep_start_minute', 60, 1)] %}
+                                <select id="{{ key }}" name="{{ key }}">
+                                    {% for value in range(0, count, step) %}<option value="{{ value }}" {% if config['immich'][key] == value %}selected{% endif %}>{{ '%02d'|format(value) }}</option>{% endfor %}
+                                </select>{% if loop.first %}<span class="time-colon">:</span>{% endif %}
+                                {% endfor %}
+                                <span class="time-sep" data-i18n="time.to">to</span>
+                                {% for key, count, step in [('sleep_end_hour', 24, 1), ('sleep_end_minute', 60, 1)] %}
+                                <select id="{{ key }}" name="{{ key }}">
+                                    {% for value in range(0, count, step) %}<option value="{{ value }}" {% if config['immich'][key] == value %}selected{% endif %}>{{ '%02d'|format(value) }}</option>{% endfor %}
+                                </select>{% if loop.first %}<span class="time-colon">:</span>{% endif %}
+                                {% endfor %}
+                            </div>
+                            <p class="hint" data-i18n="hint.sleep">Device will not wake up during this time period</p>
+                        </div>
+                        <div class="form-group">
+                            <label for="wakeup_interval" data-i18n="label.wakeup">Wake Up Interval (Outside Sleep Time)</label>
+                            <select id="wakeup_interval" name="wakeup_interval">
+                                {% for minutes in [30, 60, 120, 180, 240, 360, 480, 720, 1440] %}
+                                <option value="{{ minutes }}" data-i18n="interval.{{ minutes }}" {% if config['immich']['wakeup_interval'] == minutes %}selected{% endif %}>{{ minutes }} min</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <span class="field-label" data-i18n="label.day">A day of the frame</span>
+                            <div class="day" id="dayStrip" role="img"></div>
+                            <div class="day-axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+                            <p class="hint" id="daySummary"></p>
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <div class="card-head">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 15.5V10a6 6 0 1 0-12 0v5.5L4.5 18h15z" /><path d="M10 21h4" /></svg>
+                            <h3 class="card-title" data-i18n="card.notify">Notifications</h3>
+                        </div>
+                        <div class="form-group switch-row">
+                            <label for="enabled" data-i18n="label.notifyEnabled">Low battery warnings</label>
+                            <label class="switch"><input type="checkbox" id="enabled" name="enabled" {% if config['notify']['enabled'] %}checked{% endif %}><span></span></label>
+                        </div>
+                        <div class="form-group" id="notifyNoChannel" hidden>
+                            <div class="banner" data-tone="warn">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3 2.5 20h19z" /><path d="M12 10v4.5M12 17.2v.3" /></svg>
+                                <span data-i18n="hint.notifyNoChannel">Link a service below before turning warnings on</span>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <span class="field-label" data-i18n="label.notifyChannel">Send warnings through</span>
+                            <div class="channel-tiles">
+                                {% for channel, name in [('telegram', 'Telegram'), ('line', 'LINE')] %}
+                                <div class="channel-slot">
+                                    <button type="button" class="channel-tile" id="tile-{{ channel }}" data-channel="{{ channel }}" onclick="openBinding('{{ channel }}')">
+                                        <img src="{{ static_url('icons/' ~ channel ~ '.png') }}" alt="{{ name }}">
+                                        <span class="channel-name">{{ name }}</span>
+                                        <span class="channel-state" data-i18n="bind.unbound">Not linked</span>
+                                    </button>
+                                    <label class="channel-use" for="use_{{ channel }}">
+                                        <input type="checkbox" id="use_{{ channel }}" name="use_{{ channel }}" {% if config['notify']['use_' ~ channel] %}checked{% endif %}>
+                                        <span data-i18n="bind.use">Send warnings</span>
+                                    </label>
+                                </div>
+                                {% endfor %}
+                            </div>
+                            <p class="hint" data-i18n="hint.notifyCredentials">Click a service to link it; linking only succeeds once a test message arrives. Warnings go to the ticked ones.</p>
+                        </div>
+                        <div class="row2">
+                            <div class="form-group">
+                                <label for="battery_threshold" data-i18n="label.notifyThreshold">Warn at or below</label>
+                                <select id="battery_threshold" name="battery_threshold">
+                                    {% for level in [5, 10, 15, 20, 30, 40, 50] %}<option value="{{ level }}" {% if config['notify']['battery_threshold'] == level %}selected{% endif %}>{{ level }}%</option>{% endfor %}
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="min_interval_hours" data-i18n="label.notifyInterval">At most once every</label>
+                                <select id="min_interval_hours" name="min_interval_hours">
+                                    {% for hours in [1, 3, 6, 12, 24] %}<option value="{{ hours }}" data-i18n="hours.{{ hours }}" {% if config['notify']['min_interval_hours'] == hours %}selected{% endif %}>{{ hours }} h</option>{% endfor %}
+                                </select>
+                            </div>
+                        </div>
+                        <p class="hint" data-i18n="hint.notifyInterval">The frame reports every wake-up, so without this a flat battery would message you all day</p>
+                        <button type="button" class="reset-btn notify-test" onclick="testNotification()" data-i18n="btn.testNotify">Send a test</button>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ============================================================ connection -->
+            <section class="sec" data-sec="connection" hidden>
+                <div class="sec-head">
+                    <h2 data-i18n="nav.connection">Immich</h2>
+                    <p data-i18n="sec.connection">Which Immich the frame uses, what it can do, and what the API key may do.</p>
+                </div>
+                <div class="two-col">
+                    <div class="card">
+                        <div class="card-head">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="2" /><rect x="3" y="13" width="18" height="7" rx="2" /><path d="M7 7.5h.01M7 16.5h.01" /></svg>
+                            <h3 class="card-title" data-i18n="card.server">Server Connection</h3>
+                        </div>
+                        <div class="form-group">
+                            <label for="url" data-i18n="label.url">Immich Server URL</label>
+                            <input type="text" id="url" name="url" value="{{ config['immich']['url'] }}" placeholder="http://192.168.1.10:2283">
+                        </div>
+                        <div class="form-group">
+                            <dl class="kv" id="immichFacts"></dl>
+                        </div>
+                        <p class="hint" data-i18n="hint.autoMode">The server asks Immich for its version and features (no key needed) when this page opens and every ten minutes. From Immich 3.2 on it uses photo sources; after an upgrade nothing needs setting up again.</p>
+                    </div>
+                    <div class="card">
+                        <div class="card-head">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4" /><path d="m10.8 12.2 8.7-8.7M16 6l2.5 2.5M14 8l2 2" /></svg>
+                            <h3 class="card-title" data-i18n="card.key">API Key</h3>
+                        </div>
+                        <div class="form-group"><div class="banner" id="keyState"></div></div>
+                        <div class="form-group"><ul class="perms" id="permList"></ul></div>
+                        <p class="hint" data-i18n="hint.key">The key is set in the container's IMMICH_API_KEY variable. It stays on the server and never reaches this page.</p>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ============================================================ log -->
+            <section class="sec" data-sec="log" hidden>
+                <div class="sec-head">
+                    <h2 data-i18n="nav.log">System Log</h2>
+                    <p data-i18n="sec.log">Check-ins, settings changes and errors, newest first.</p>
+                </div>
+                <div class="card log-card">
+                    <div class="card-head">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3.5h14v17H5z" /><path d="M8.5 8h7M8.5 12h7M8.5 16h4" /></svg>
+                        <h3 class="card-title" data-i18n="card.log">System Log</h3>
+                        <button type="button" class="log-refresh" onclick="loadLog()" data-i18n-title="log.refresh" title="Refresh" data-i18n-aria-label="log.refresh" aria-label="Refresh">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 5v6h-6" /></svg>
+                        </button>
+                        <button type="button" class="log-refresh" onclick="askClearLog()" data-i18n-title="log.clear" title="Clear" data-i18n-aria-label="log.clear" aria-label="Clear">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13" /></svg>
+                        </button>
+                    </div>
+                    <div class="log-body" id="logBody"></div>
+                </div>
+            </section>
+
+            </form>
+
+            <footer>
+                <span data-i18n="footer.name">E-paper Photo Frame</span> &copy; {{ current_year }} &middot; v{{ version }}
+            </footer>
+        </main>
+    </div>
+
+    <div class="savebar" id="saveBar" hidden>
+        <div class="savebar-inner">
+            <span id="saveText"></span>
+            <div class="acts">
+                <button type="button" class="btn-ghost-dark small" onclick="discardChanges()" data-i18n="btn.discard">Discard changes</button>
+                <button type="button" class="btn-light small" id="saveButton" onclick="saveSettings()" data-i18n="btn.save">Save Configuration</button>
             </div>
-            <div class="log-body" id="logBody"></div>
         </div>
+    </div>
 
-        <footer>
-            <span data-i18n="footer.name">E-paper Photo Frame</span> &copy; {{ current_year }} &middot; v{{ version }}
-        </footer>
+    <div id="sourceModal" class="modal" hidden>
+        <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="sourceTitle">
+            <div class="dialog-head">
+                <button type="button" class="icon-act" id="sourceBack" onclick="openSourcePicker()" data-i18n-aria-label="btn.back" aria-label="Back" hidden>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7" /></svg></button>
+                <h2 id="sourceTitle"></h2>
+                <button type="button" class="icon-act" onclick="closeSourceEditor()" data-i18n-aria-label="btn.close" aria-label="Close">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg></button>
+            </div>
+            <div class="dialog-body" id="sourceBody"></div>
+            <div class="dialog-foot" id="sourceFoot"></div>
+        </div>
     </div>
 
     <div id="bindModal" class="confirm-modal">
@@ -548,8 +643,7 @@
             <p class="bind-error" id="bindError" hidden></p>
             <div class="confirm-actions">
                 <button onclick="submitBinding()" id="bindSave" data-i18n="btn.bindSave">Test and link</button>
-                <button onclick="unbindChannel()" id="bindForget" class="reset-btn"
-                    data-i18n="btn.bindForget" hidden>Unlink</button>
+                <button onclick="unbindChannel()" id="bindForget" class="reset-btn" data-i18n="btn.bindForget" hidden>Unlink</button>
                 <button onclick="closeBinding()" class="reset-btn" data-i18n="btn.cancel">Cancel</button>
             </div>
         </div>
@@ -559,8 +653,7 @@
         <div class="confirm-content calib-content">
             <h2 id="calibTitle"></h2>
             <div id="calibMark">
-                <p class="hint" data-i18n="calib.help">Tap the four corners of the coloured grid, in any order.
-                    Drag a marker to adjust it.</p>
+                <p class="hint" data-i18n="calib.help">Tap the four corners of the coloured grid, in any order. Drag a marker to adjust it.</p>
                 <div class="calib-stage">
                     <img id="calibImage" alt="" draggable="false">
                     <svg id="calibOverlay" class="calib-overlay" aria-hidden="true"></svg>
@@ -568,10 +661,8 @@
                 <p class="bind-error" id="calibError" hidden></p>
                 <div class="confirm-actions">
                     <button type="button" id="calibNext" onclick="nextCalibrationPhoto()" disabled>Next</button>
-                    <button type="button" class="reset-btn" onclick="clearCorners()"
-                        data-i18n="btn.clearCorners">Clear</button>
-                    <button type="button" class="reset-btn" onclick="closeCalibration()"
-                        data-i18n="btn.cancel">Cancel</button>
+                    <button type="button" class="reset-btn" onclick="clearCorners()" data-i18n="btn.clearCorners">Clear</button>
+                    <button type="button" class="reset-btn" onclick="closeCalibration()" data-i18n="btn.cancel">Cancel</button>
                 </div>
             </div>
             <div id="calibResult" hidden>
@@ -579,12 +670,9 @@
                 <p class="hint" id="calibFacts"></p>
                 <ul class="calib-photos" id="calibPhotos"></ul>
                 <div class="confirm-actions">
-                    <button type="button" id="calibApply" onclick="applyCalibration()"
-                        data-i18n="btn.apply">Apply</button>
-                    <button type="button" class="reset-btn" onclick="remarkCalibration()"
-                        data-i18n="btn.remark">Mark again</button>
-                    <button type="button" class="reset-btn" onclick="closeCalibration()"
-                        data-i18n="btn.cancel">Cancel</button>
+                    <button type="button" id="calibApply" onclick="applyCalibration()" data-i18n="btn.apply">Apply</button>
+                    <button type="button" class="reset-btn" onclick="remarkCalibration()" data-i18n="btn.remark">Mark again</button>
+                    <button type="button" class="reset-btn" onclick="closeCalibration()" data-i18n="btn.cancel">Cancel</button>
                 </div>
             </div>
         </div>
@@ -592,18 +680,22 @@
 
     <div id="confirmModal" class="confirm-modal">
         <div class="confirm-content">
-            <h2 data-i18n="modal.title">Reset to Default Settings</h2>
-            <p data-i18n="modal.body">Are you sure you want to reset all settings to default?</p>
+            <h2 id="confirmTitle"></h2>
+            <p id="confirmBody"></p>
             <div class="confirm-actions">
-                <button onclick="confirmReset()" data-i18n="btn.confirm">Confirm</button>
-                <button onclick="cancelReset()" class="reset-btn" data-i18n="btn.cancel">Cancel</button>
+                <button id="confirmOk" onclick="confirmAccepted()"></button>
+                <button onclick="closeConfirm()" class="reset-btn" data-i18n="btn.cancel">Cancel</button>
             </div>
         </div>
     </div>
 
-    <script>window.EPF_DEFAULTS = {{ defaults|tojson }};</script>
+    <script>
+        window.EPF_DEFAULTS = {{ defaults|tojson }};
+        window.EPF_SETTINGS = {{ settings|tojson }};
+    </script>
     <script src="{{ static_url('js/i18n.js') }}"></script>
     <script src="{{ static_url('js/settings.js') }}"></script>
+    <script src="{{ static_url('js/sources.js') }}"></script>
 </body>
 
 </html>

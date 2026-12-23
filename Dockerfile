@@ -34,7 +34,7 @@ ENV IMMICH_API_KEY="your-api-key"
 # 5000 (host networking on a Synology, whose DSM uses it). A number fixes it.
 ENV EPF_PORT=auto
 # Quiet hours and the wake-up schedule run on local time: set your own zone,
-# e.g. Asia/Taipei
+# e.g. Asia/Taipei, or choose one on the settings page, which takes its place
 ENV TZ=Etc/UTC
 ENV PATH=/home/app/.local/bin:$PATH
 
