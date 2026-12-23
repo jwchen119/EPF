@@ -541,7 +541,9 @@ class AgainstFakeImmich(unittest.TestCase):
         self.assertTrue(response.get_data().rstrip().endswith(b'};'))
         self.assertEqual(response.headers['X-Photo-Url'], f"https://my.immich.app/photos/{nxt['asset_id']}")
         key = sources.history_key(config.immich()['sources'][0])
-        self.assertEqual(tracking.source_shown(key), {nxt['asset_id']})
+        # A photo with a copy is remembered by the group's id as well
+        asset = BY_ID[nxt['asset_id']]
+        self.assertEqual(tracking.source_shown(key), set(immich.photo_keys(asset)))
         with open(os.path.join(_TMP, 'events.jsonl'), encoding='utf-8') as handle:
             checkin = [json.loads(line) for line in handle if '"checkin"' in line][-1]
         self.assertEqual(checkin['source']['type'], 'people')
