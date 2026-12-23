@@ -611,9 +611,14 @@ def immich_info():
 
 @app.route('/immich/albums')
 def immich_albums():
-    """ The albums the key can see, by name """
+    """
+    The albums the key can see, by name. Always asked of Immich, never from
+    the list kept for choosing photos: whoever opens this page has often just
+    made the album they are looking for. One quick request, which /status
+    makes on every page load anyway.
+    """
     try:
-        listed = sources.albums(refresh=request.args.get('refresh') == '1')
+        listed = sources.albums(refresh=True)
     except immich.ImmichError as error:
         return _no_store(jsonify({'error': error.message})), error.status
     return _no_store(jsonify({'albums': sorted(listed, key=lambda album: album['name'].lower())}))

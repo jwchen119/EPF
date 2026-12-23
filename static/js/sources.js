@@ -54,10 +54,13 @@ let sourceList = cloneValue(SAVED_SETTINGS.sources || []);
 let excludedPeople = (SAVED_SETTINGS.exclude_people || []).slice();
 let excludedAlbums = (SAVED_SETTINGS.exclude_albums || []).slice();
 
-// What Immich offers, asked for once each when first needed
+// What Immich offers, asked for when first needed; the albums again later, see updateAlbums()
 let sourcesInfo = null;
 const lists = { albums: null, people: null, places: null };
 const listRequests = {};
+// When the albums were last asked for again, and how soon that is not worth repeating
+let albumsAskedAt = 0;
+const ALBUMS_ASK_MS = 2000;
 let unnamedTotal = 0;
 
 // Photo counts of the sources as they stand on the page
@@ -152,6 +155,9 @@ function initSources() {
             closeSourceEditor();
         }
     });
+    // Back from Immich, in another tab or another window: there may be a new album
+    window.addEventListener('focus', updateAlbums);
+    document.addEventListener('visibilitychange', updateAlbums);
     renderSources();
 }
 
@@ -214,6 +220,41 @@ function loadList(name) {
             });
     }
     return listRequests[name];
+}
+
+/*
+ * Ask for the albums again: they are made in Immich while this page stays
+ * open. The list on show stays until the new one is in, and for good if Immich
+ * does not answer. In an open editor only the album buttons and the count are
+ * redrawn, and only if something changed, so nothing typed or picked is lost.
+ */
+function updateAlbums() {
+    if (!sourcesMode() || document.hidden || Date.now() - albumsAskedAt < ALBUMS_ASK_MS) {
+        return;
+    }
+    albumsAskedAt = Date.now();
+    if (!lists.albums) {
+        // Never loaded, so perhaps Immich was away: try as at the start
+        loadList('albums').then(() => {
+            renderSources();
+            if (editor && editor.kind === 'source') {
+                renderEditor();
+            }
+        }).catch(() => {});
+        return;
+    }
+    fetch('immich/albums', { cache: 'no-store' })
+        .then(response => response.ok ? response.json() : Promise.reject(new Error(response.status)))
+        .then(payload => {
+            const listed = payload.albums || [];
+            if (JSON.stringify(listed) === JSON.stringify(lists.albums)) {
+                return;
+            }
+            lists.albums = listed;
+            renderSources();
+            renderEditorAlbums();
+        })
+        .catch(() => {});
 }
 
 function refreshCounts(delay) {
@@ -569,6 +610,7 @@ function onListChange(event) {
 /* ------------------------------------------------------------- the editor */
 
 function showSourceModal() {
+    updateAlbums();
     document.getElementById('sourceModal').hidden = false;
     document.body.style.overflow = 'hidden';
 }
@@ -726,6 +768,33 @@ function chipsHtml(items, selected, attribute) {
         + '</button>').join('') + '</div>';
 }
 
+function albumChipsHtml(condition) {
+    return chipsHtml(lists.albums.map(album => ({ value: album.id, label: album.name, count: album.count })),
+        condition.albums, 'data-album');
+}
+
+// The album buttons and the photo count of the open editor, after the list of albums changed
+function renderEditorAlbums() {
+    if (!editor || editor.kind !== 'source') {
+        return;
+    }
+    document.querySelectorAll('#sourceBody [data-cond]').forEach(holder => {
+        const condition = sourceConditions(editor.draft)[Number(holder.dataset.cond)];
+        const chips = holder.querySelector('.chips');
+        if (!condition || condition.type !== 'album' || !chips) {
+            return;
+        }
+        const focused = chips.contains(document.activeElement) ? document.activeElement.dataset.album : null;
+        chips.outerHTML = albumChipsHtml(condition);
+        const again = Array.from(holder.querySelectorAll('[data-album]')).find(chip => chip.dataset.album === focused);
+        if (again) {
+            again.focus({ preventScroll: true });
+        }
+    });
+    // Photos may have been added to an album already picked
+    scheduleEditorPreview(0);
+}
+
 function renderEditor() {
     const draft = editor.draft;
     const excluding = editor.kind === 'exclude';
@@ -789,8 +858,7 @@ function conditionHtml(condition, index) {
                 return checking;
             }
             return '<div class="form-group"><span class="field-label">' + escapeHtml(t('src.chooseAlbums')) + '</span>'
-                + chipsHtml(lists.albums.map(album => ({ value: album.id, label: album.name, count: album.count })),
-                    condition.albums, 'data-album')
+                + albumChipsHtml(condition)
                 + '<p class="hint">' + escapeHtml(t('src.albumIdHint')) + '</p></div>';
         case 'people':
             whenListed('people');

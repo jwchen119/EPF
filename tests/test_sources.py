@@ -168,6 +168,9 @@ class FakeImmich(http.server.BaseHTTPRequestHandler):
     requests = Counter()
     # The day the memories are for; any other day has none
     memories_day = TODAY
+    # Albums made in Immich after the library was set up, and whether it answers for albums at all
+    new_albums = []
+    albums_fail = False
 
     def _send(self, payload, status=200, kind='application/json'):
         body = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
@@ -199,10 +202,13 @@ class FakeImmich(http.server.BaseHTTPRequestHandler):
             return None
         if url.path == '/api/api-keys/me':
             return self._send({'permissions': FakeImmich.permissions})
+        if url.path == '/api/albums' and FakeImmich.albums_fail:
+            return self._send({'message': 'busy'}, 503)
         if url.path == '/api/albums':
             counts = Counter(album for asset in LIBRARY for album in asset['albumIds'])
             return self._send([{'id': FAMILY, 'albumName': 'Family', 'assetCount': counts[FAMILY]},
-                               {'id': HIDDEN, 'albumName': 'Not for the frame', 'assetCount': counts[HIDDEN]}])
+                               {'id': HIDDEN, 'albumName': 'Not for the frame', 'assetCount': counts[HIDDEN]}]
+                              + FakeImmich.new_albums)
         if url.path == '/api/people':
             return self._send({'people': [{'id': P1, 'name': 'Alice Example', 'isHidden': False},
                                           {'id': P2, 'name': 'Bob Example', 'isHidden': False},
@@ -416,6 +422,8 @@ class AgainstFakeImmich(unittest.TestCase):
         FakeImmich.version = (3, 3, 5)
         FakeImmich.permissions = ['all']
         FakeImmich.memories_day = TODAY
+        FakeImmich.new_albums = []
+        FakeImmich.albums_fail = False
         sources._memories['url'] = None
         config.current['immich'].update(json.loads(json.dumps(config.DEFAULT_CONFIG['immich'])))
         config.current['immich'].update({'url': f'http://127.0.0.1:{self.server.server_port}',
@@ -799,6 +807,24 @@ class AgainstFakeImmich(unittest.TestCase):
         self.assertEqual([p['named'] for p in people], [True, True, False])
         self.assertNotIn('name', people[0])
         self.assertEqual(self.client.get(f'/immich/people/{P3}/thumbnail').status_code, 200)
+
+    def test_new_albums_show_at_once(self):
+        # Someone makes an album in Immich and comes back to the page: it is
+        # listed without waiting for the list kept for choosing photos to age
+        def names():
+            return [album['name'] for album in self.client.get('/immich/albums').get_json()['albums']]
+
+        self.assertEqual(names(), ['Family', 'Not for the frame'])
+        FakeImmich.new_albums = [{'id': _id(13), 'albumName': 'Made just now', 'assetCount': 4}]
+        self.assertEqual(names(), ['Family', 'Made just now', 'Not for the frame'])
+        # Choosing photos keeps using the list it has, so a wake-up asks no more than before
+        asked = FakeImmich.requests['GET /api/albums']
+        self.assertEqual(len(sources.albums()), 3)
+        self.assertEqual(FakeImmich.requests['GET /api/albums'], asked)
+        # Immich failing is reported, and does not lose that list
+        FakeImmich.albums_fail = True
+        self.assertEqual(self.client.get('/immich/albums').status_code, 502)
+        self.assertEqual(len(sources.albums()), 3)
 
     def test_counts_for_unsaved_sources(self):
         listed = [_source('album', 'a', albums=[FAMILY]), _source('people', 'b', people=[P1])]
